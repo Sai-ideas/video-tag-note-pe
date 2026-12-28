@@ -3,10 +3,10 @@ import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 
 const [option, ...extra] = process.argv.slice(2)
 if (extra.length || (option && option !== '--dry-run')) {
-  throw new Error('Usage: npm run deploy:ci [-- --dry-run]')
+  throw new Error('Usage: node scripts/deploy-ci.mjs [--dry-run]')
 }
-if (process.env.WORKERS_CI_BRANCH && process.env.WORKERS_CI_BRANCH !== 'main') {
-  throw new Error('Production deployments require the main branch.')
+if (option !== '--dry-run' && (process.env.WORKERS_CI !== '1' || process.env.WORKERS_CI_BRANCH !== 'main')) {
+  throw new Error('Production deployment requires a Cloudflare Workers Builds job for main.')
 }
 
 const databaseId = process.env.VIDEOTAGNOTE_D1_DATABASE_ID?.trim()
