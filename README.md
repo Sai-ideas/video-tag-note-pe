@@ -73,9 +73,8 @@ Cloudflare Access 可加入 Google 身分提供者。使用 Google Cloud Console
 | Build command | `npm run check && npm test` |
 | Deploy command | `npm run deploy:ci` |
 | Build variable | `NODE_VERSION=24` |
-| Build secret | `VIDEOTAGNOTE_D1_DATABASE_ID`，填既有 D1 的資料庫 ID |
 
-部署指令會在建置環境產生暫存設定、使用指定的 D1、保留既有 Worker secrets 並停用 Preview URLs。Access 的設定與執行時 secrets 由 Cloudflare 管理。資料庫 migration 有新增時，先查過並單獨套用至指定資料庫，再合併版本。
+部署指令會沿用現有正式版本的 `DB` 綁定，在建置環境產生暫存設定、保留既有 Worker secrets 並停用 Preview URLs。需要指定 D1 時，可以在 Cloudflare Builds 設定 `VIDEOTAGNOTE_D1_DATABASE_ID`。Access 的設定與執行時 secrets 由 Cloudflare 管理。資料庫 migration 有新增時，先查過並單獨套用至指定資料庫，再合併版本。
 
 [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/)
 
