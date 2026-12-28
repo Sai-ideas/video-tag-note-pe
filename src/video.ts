@@ -1,0 +1,60 @@
+export function canonicalVideo(value: string): string | null {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return null
+    if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname)) {
+      const id = url.pathname === '/watch' ? url.searchParams.get('v') :
+        url.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{11})\/?$/)?.[1]
+      if (id && /^[a-zA-Z0-9_-]{11}$/.test(id)) return `https://www.youtube.com/watch?v=${id}`
+    }
+    if (url.hostname === 'youtu.be') {
+      const id = url.pathname.match(/^\/([a-zA-Z0-9_-]{11})\/?$/)?.[1]
+      if (id) return `https://www.youtube.com/watch?v=${id}`
+    }
+    if (['vimeo.com', 'www.vimeo.com', 'player.vimeo.com'].includes(url.hostname)) {
+      const match = url.pathname.match(/^\/(?:video\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/)?(\d+)(?:\/([a-zA-Z0-9]+))?\/?$/)
+      if (match) {
+        const hash = match[2] || url.searchParams.get('h')
+        const suffix = hash && /^[a-zA-Z0-9]+$/.test(hash) ? `/${hash}` : ''
+        return `https://vimeo.com/${match[1]}${suffix}`
+      }
+    }
+    return canonicalSocialVideo(url)
+  } catch {
+    return null
+  }
+}
+
+function canonicalSocialVideo(url: URL): string | null {
+  const path = url.pathname.replace(/\/$/, '')
+  if (['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com', 'mobile.x.com'].includes(url.hostname)) {
+    const post = path.match(/^\/(?:[a-zA-Z0-9_]{1,15}|i\/web)\/status\/(\d+)(?:\/video\/\d+)?$/)
+    return post ? `https://x.com/i/web/status/${post[1]}` : null
+  }
+  if (['threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'].includes(url.hostname)) {
+    if (/^\/share\/[a-zA-Z0-9_-]{1,80}$/.test(path)) return 'https://www.threads.com' + path
+    const post = path.match(/^\/@([a-zA-Z0-9_.]{1,30})\/post\/([a-zA-Z0-9_-]{1,40})(?:\/embed)?$/)
+    return post ? `https://www.threads.com/@${post[1].toLowerCase()}/post/${post[2]}` : null
+  }
+  if (url.hostname === 'fb.watch') {
+    return /^\/[a-zA-Z0-9_-]{1,80}$/.test(path) ? `https://fb.watch${path}/` : null
+  }
+  if (!['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com'].includes(url.hostname)) return null
+  if (path === '/watch' || path === '/watch/live' || path === '/video.php') {
+    const id = url.searchParams.get('v')
+    return id && /^\d+$/.test(id) ? `https://www.facebook.com/watch/?v=${id}` : null
+  }
+  const video = path.match(/^\/(?:[^/]+\/)?videos\/(?:[^/]+\/)?(\d+)$/)
+  if (video) return `https://www.facebook.com/watch/?v=${video[1]}`
+  const reel = path.match(/^\/reels?\/(\d+)$/)
+  if (reel) return `https://www.facebook.com/reel/${reel[1]}/`
+  const share = path.match(/^\/share\/(v|r|p)\/([a-zA-Z0-9_-]{1,80})$/)
+  if (share) return `https://www.facebook.com/share/${share[1]}/${share[2]}/`
+  const post = path.match(/^\/(?:[a-zA-Z0-9_.]+|groups\/[a-zA-Z0-9_.-]+)\/(posts|permalink)\/([a-zA-Z0-9]{1,120})$/)
+  return post ? `https://www.facebook.com${path}/` : null
+}
+
+export function videoKey(video: string) {
+  if (video.startsWith('https://vimeo.com/')) return 'https://vimeo.com/' + new URL(video).pathname.split('/')[1]
+  return video
+}

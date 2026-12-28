@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyDZ2QB6LyfrfNPhIX3+DaBuuwnBn0xKuxX+wsMvDWOvv2BPM6mqu07xqgPXxK/VXetUMnPUd82TWd0nTL6YQjC03FidQRo9bAjySX+lfN9tr32uEOd5Q0R/mzxwAETxTUnBvEEpyPJVXLLh1q047HtFGtdW9HE/Zp7vfeyIOoQUz1VSCYysH5gql5RjmwRmm5yXSzs72B4fbf3QDzOmTzSWb76N/HMCvBeag7QLKRKogGt8yMj9mXFFxvHnpiJTfr/Ur7Xd6BygeReDsRtCV4LH7E5S4WtJALgaMSHLGYT8X0UZKtdp+x1Wv2+hAWSoMsEhrqU95d6R9TqqqU//mZwIDAQAB",
+  "name": "VideoTagNote-PE",
+  "version": "0.2.1",
+  "description": "從 YouTube、Vimeo、Facebook、X 和 Threads 擷取播放時間並儲存筆記。",
+  "minimum_chrome_version": "120",
+  "permissions": ["sidePanel", "scripting", "storage", "webNavigation"],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*",
+    "https://vimeo.com/*",
+    "https://www.vimeo.com/*",
+    "https://player.vimeo.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*.workers.dev/*",
+    "https://*.facebook.com/*",
+    "https://*.x.com/*",
+    "https://*.twitter.com/*",
+    "https://*.threads.com/*",
+    "https://*.threads.net/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "commands": {
+    "open-panel": { "suggested_key": { "default": "Alt+Shift+V" }, "description": "開啟收錄側欄" },
+    "mark-clip": { "suggested_key": { "default": "Alt+Shift+T" }, "description": "標記片段 IN／OUT" }
+  },
+  "action": { "default_title": "開啟 VideoTagNote-PE 側欄" },
+  "side_panel": { "default_path": "sidepanel.html" }
+}

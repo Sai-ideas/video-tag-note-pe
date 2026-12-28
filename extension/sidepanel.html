@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VideoTagNote-PE</title>
+    <link rel="stylesheet" href="sidepanel.css">
+    <script src="sidepanel.js" type="module" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>VideoTagNote-PE</h1>
+      <form id="settings">
+        <label for="site">站台網址</label>
+        <input id="site" type="url" placeholder="https://your-site.workers.dev" required>
+        <div class="actions">
+          <button type="submit">連線</button>
+          <a id="open-site" target="_blank" rel="noopener noreferrer" hidden>開啟站台登入</a>
+        </div>
+      </form>
+      <form id="marker-form">
+        <p class="hint">切到影片分頁後可直接收錄，或擷取 IN／OUT 建立時間標記。</p>
+        <details>
+          <summary>啟用社群影片讀秒</summary>
+          <div class="actions">
+            <button type="button" data-platform="facebook">授權 Facebook</button>
+            <button type="button" data-platform="x">授權 X／Twitter</button>
+            <button type="button" data-platform="threads">授權 Threads</button>
+          </div>
+        </details>
+        <p id="collected" class="hint" aria-live="polite"></p>
+        <div class="actions">
+          <button id="capture" type="button">讀取目前時間</button>
+          <button id="capture-out" type="button" disabled>設為 OUT</button>
+          <button id="clear-time" type="button" hidden>清除時間</button>
+        </div>
+        <output id="capture-info" aria-live="polite"></output>
+        <div id="social-seek" hidden>
+          <label for="seek-time">跳到原貼文的時間（秒或 分:秒）</label>
+          <div class="actions">
+            <input id="seek-time" type="text" placeholder="1:23">
+            <button id="seek" type="button">跳轉</button>
+          </div>
+        </div>
+        <div class="actions field-heading"><label for="library">收錄到資料庫</label><button type="button" data-create="library" aria-label="新增個人資料庫">新增</button></div>
+        <select id="library" required></select>
+        <div class="actions field-heading"><label for="folder">資料夾</label><button type="button" data-create="folder" aria-label="新增資料夾">新增</button></div>
+        <select id="folder"></select>
+        <div class="actions field-heading"><label for="tags">分類標籤</label><button type="button" data-create="tag" aria-label="新增標籤">新增</button></div>
+        <select id="tags" multiple size="4"></select>
+        <label for="description">影片說明（選填）</label>
+        <textarea id="description" maxlength="4000" rows="2"></textarea>
+        <label for="note">時間標記筆記（選填）</label>
+        <textarea id="note" maxlength="2000" rows="3"></textarea>
+        <button id="save" type="submit" disabled>收錄影片</button>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+    </main>
+  </body>
+</html>

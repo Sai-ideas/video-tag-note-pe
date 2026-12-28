@@ -1,0 +1,75 @@
+export const $ = (selector, root = document) => root.querySelector(selector)
+export const esc = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character])
+
+export function videoInfo(value) {
+  const url = new URL(value)
+  if (url.hostname === 'www.youtube.com') {
+    const id = url.searchParams.get('v')
+    return { provider: 'YouTube', id, embeddable: true, thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` }
+  }
+  if (url.hostname === 'vimeo.com') {
+    const [, id, hash] = url.pathname.split('/')
+    return { provider: 'Vimeo', id, hash, embeddable: true, thumbnail: '' }
+  }
+  const networks = { 'www.facebook.com': 'Facebook', 'fb.watch': 'Facebook', 'x.com': 'X', 'www.threads.com': 'Threads' }
+  const provider = networks[url.hostname] || url.hostname
+  const id = url.searchParams.get('v') || url.pathname.split('/').filter(Boolean).at(-1)
+  return { provider, id, embeddable: false, thumbnail: '' }
+}
+
+export function label(item) {
+  const source = videoInfo(item.video_url)
+  return item.title || item.platform_title || `${source.provider} · ${source.id}`
+}
+
+export function formatTime(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000)
+  const hours = Math.floor(seconds / 3600)
+  const tail = [Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((value) => String(value).padStart(2, '0')).join(':')
+  return hours ? `${hours}:${tail}` : tail
+}
+
+export function parseTime(input) {
+  const value = String(input).trim()
+  if (!/^\d+(?::[0-5]\d){0,2}(?:\.\d{1,3})?$/.test(value)) {
+    throw new Error('時間請輸入秒數，或 mm:ss、hh:mm:ss。')
+  }
+  const seconds = value.split(':').reduce((total, field) => total * 60 + Number(field), 0)
+  const milliseconds = Math.round(seconds * 1000)
+  if (!Number.isSafeInteger(milliseconds)) throw new Error('時間超出可儲存範圍。')
+  return milliseconds
+}
+
+export function timestamp(ms) {
+  return ms % 1000 ? `${formatTime(ms)}.${String(ms % 1000).padStart(3, '0')}` : formatTime(ms)
+}
+
+export function originalAt(item, start) {
+  const url = new URL(item.video_url)
+  const seconds = Math.floor(start / 1000)
+  if (url.hostname === 'www.youtube.com') url.searchParams.set('t', `${seconds}s`)
+  else if (url.hostname === 'vimeo.com') url.hash = `t=${seconds}s`
+  return url.href
+}
+
+const dateFormatter = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })
+export const formatDate = (value) => dateFormatter.format(new Date(value))
+
+export async function api(body, path = '/api/workspace') {
+  const response = await fetch(path, {
+    redirect: 'manual',
+    ...(body && {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  })
+  if (response.type === 'opaqueredirect' || response.status === 401) {
+    throw new Error('登入已過期。請重新整理頁面並登入。')
+  }
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result) throw new Error(result?.error || '暫時無法連線，請稍後再試。')
+  return result
+}

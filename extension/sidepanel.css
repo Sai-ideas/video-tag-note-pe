@@ -1,0 +1,19 @@
+:root {
+  color-scheme: light dark;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+body { margin: 0; }
+main { padding: 1.15rem; max-width: 36rem; margin: auto; }
+h1 { margin: 0 0 1rem; font-size: 1.4rem; }
+section { border-top: 1px solid color-mix(in srgb, CanvasText 20%, transparent); padding: 1rem 0; }
+form { display: grid; gap: .55rem; }
+form + form { margin-block-start: .9rem; border-top: 1px solid color-mix(in srgb, CanvasText 20%, transparent); padding-block-start: .9rem; }
+#collected:empty, output:empty { display: none; }
+.hint { margin: 0; }
+input, textarea, select, button { font: inherit; padding: .45rem .65rem; border-radius: .35rem; }
+input, textarea, select { min-width: 0; border: 1px solid GrayText; }
+button { justify-self: start; cursor: pointer; }
+button:disabled { cursor: default; }
+output, #status { overflow-wrap: anywhere; }
+.field-heading button { padding: .12rem .38rem; font-size: .82rem; margin-inline-start: auto; }
+.actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }

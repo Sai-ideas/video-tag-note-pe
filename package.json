@@ -1,0 +1,20 @@
+{
+  "name": "video-tag-note-pe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --config wrangler.local.jsonc --ip 127.0.0.1",
+    "deploy:ci": "node scripts/deploy-ci.mjs",
+    "db:local": "wrangler d1 migrations apply DB --local --config wrangler.local.jsonc",
+    "check": "tsc --noEmit && node --check extension/background.js && node --check extension/sidepanel.js",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "dependencies": { "jose": "^6.3.1" },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^24.0.0",
+    "typescript": "^6.0.0",
+    "wrangler": "^4.176.2"
+  }
+}
