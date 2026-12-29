@@ -1,5 +1,5 @@
-import { canonicalVideo, videoKey } from './video.ts'
-import { acceptsPermalink, metadata, resolveVideo } from './social-metadata.ts'
+import { canonicalVideo, isMp4, mp4Hosts, publicLink, videoKey } from './video.ts'
+import { acceptsPermalink, availableMp4, metadata, resolveVideo } from './social-metadata.ts'
 import { recordRevision, restoreRevision } from './history.ts'
 import {
   activeLibrary, checkFolder, copyVideo, flag, idOf, idsOf, now, optionalId, requireRow, requiredText,
@@ -85,14 +85,31 @@ export async function updateWorkspace(db: D1Database, input: Payload) {
       case 'add-video': {
         const library = idOf(input.library)
         await activeLibrary(db, library)
-        const canonical = canonicalVideo(requiredText(input.url, 1000))
-        if (!canonical) throw new WorkspaceError('請貼上 YouTube、Vimeo、Facebook、X 或 Threads 的影片或貼文連結。')
+        const link = publicLink(requiredText(input.url, 1000))
+        if (!link) throw new WorkspaceError('請貼上公開的 HTTPS 影片或網頁網址。')
+        const direct = isMp4(link)
+        const rawSource = text(input.source_url ?? '', 1000)
+        const source = rawSource ? publicLink(rawSource) : null
+        if (rawSource && (!direct || !source || isMp4(source))) throw new WorkspaceError('原貼文網址須為公開的 HTTPS 網頁。')
+        if (direct && (!mp4Hosts.includes(link.hostname) || input.mp4_ready !== true || !await availableMp4(link))) {
+          throw new WorkspaceError('無法驗證這個 MP4 可以嵌入播放，因此未收錄。')
+        }
+        const canonical = direct ? link.href : canonicalVideo(link.href) || link.href
+        const sourceUrl = source ? await resolveVideo(canonicalVideo(source.href) || source.href) : ''
         const folder = optionalId(input.folder)
         if (folder) await checkFolder(db, folder, library)
         const video = await resolveVideo(canonical)
         const key = videoKey(video)
-        const existing = await query('SELECT id,video_url,archived FROM library_items WHERE library_id=? AND media_key=? ORDER BY id LIMIT 1', library, key).first<Row>()
+        const existing = await query('SELECT id,video_url,archived,source_url FROM library_items WHERE library_id=? AND media_key=? ORDER BY id LIMIT 1', library, key).first<Row>()
         if (existing) {
+          if (!existing.archived && sourceUrl && !existing.source_url) {
+            const data = await metadata(sourceUrl)
+            await run(`UPDATE library_items SET source_url=?, title=COALESCE(NULLIF(title,''),?),
+              platform_title=COALESCE(NULLIF(platform_title,''),?), author=COALESCE(NULLIF(author,''),?),
+              thumbnail=COALESCE(NULLIF(thumbnail,''),?), description=COALESCE(NULLIF(description,''),?)
+              WHERE id=? AND archived=0 AND source_url=''`,
+              sourceUrl, data.title, data.title, data.author, data.thumbnail, data.description, existing.id)
+          }
           if (!existing.archived && existing.video_url === key && video !== key) {
             const refreshed = await metadata(video)
             if (refreshed.title) await run('UPDATE library_items SET video_url=?,platform_title=?,author=?,thumbnail=? WHERE id=? AND video_url=?',
@@ -100,13 +117,12 @@ export async function updateWorkspace(db: D1Database, input: Payload) {
           }
           return { id: existing.id, archived: existing.archived, existing: true }
         }
-        const data = await metadata(video)
-        if (data.invalid) throw new WorkspaceError('影片平台找不到這部影片，請確認網址。')
+        const data = await metadata(sourceUrl || video)
         const statements = [
-          query(`INSERT INTO library_items (library_id,video_url,title,author,thumbnail,platform_title,description)
-            SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM library_items WHERE library_id=? AND media_key=?)
+          query(`INSERT INTO library_items (library_id,video_url,title,author,thumbnail,platform_title,description,source_url)
+            SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM library_items WHERE library_id=? AND media_key=?)
             ON CONFLICT DO NOTHING RETURNING id`,
-            library, video, data.title, data.author, data.thumbnail, data.title, data.description, library, key),
+            library, video, data.title, data.author, data.thumbnail, data.title, data.description, sourceUrl, library, key),
           query("INSERT INTO activity (library_id,detail) SELECT ?,? WHERE changes() > 0",
             library, `收錄影片「${data.title || video}」`),
         ]
@@ -137,8 +153,8 @@ export async function updateWorkspace(db: D1Database, input: Payload) {
           }
           video = permalink
         } else video = await resolveVideo(original)
-        const data = await metadata(video)
-        if (data.invalid) throw new WorkspaceError('影片平台目前找不到這部影片。')
+        const data = await metadata(String(saved.source_url || video))
+        if (data.invalid && !saved.source_url) throw new WorkspaceError('影片平台目前找不到這部影片。')
         const conflict = `EXISTS(SELECT 1 FROM library_items other WHERE other.library_id=library_items.library_id
             AND other.id<>library_items.id AND other.media_key=?)`
         const result = await run(`UPDATE library_items SET

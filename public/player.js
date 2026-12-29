@@ -1,4 +1,5 @@
 import { videoInfo } from './workspace-utils.js'
+import { mountMp4 } from './mp4-player.js'
 
 let youtubeScript
 let vimeoScript
@@ -27,21 +28,24 @@ function loadScript(url, ready, globalCallback) {
 export function playerFor(host, item, onError, onEnded) {
   const source = videoInfo(item.video_url)
   const youtube = source.provider === 'YouTube'
-  const frame = document.createElement('iframe')
-  const url = new URL(youtube ? `https://www.youtube.com/embed/${source.id}` : `https://player.vimeo.com/video/${source.id}`)
-  if (youtube) {
-    url.searchParams.set('enablejsapi', '1')
-    url.searchParams.set('origin', location.origin)
-    url.searchParams.set('playsinline', '1')
-  } else if (source.hash) {
-    url.searchParams.set('h', source.hash)
+  let frame
+  if (source.provider !== 'MP4') {
+    frame = document.createElement('iframe')
+    const url = new URL(youtube ? `https://www.youtube.com/embed/${source.id}` : `https://player.vimeo.com/video/${source.id}`)
+    if (youtube) {
+      url.searchParams.set('enablejsapi', '1')
+      url.searchParams.set('origin', location.origin)
+      url.searchParams.set('playsinline', '1')
+    } else if (source.hash) {
+      url.searchParams.set('h', source.hash)
+    }
+    frame.title = item.title || `${source.provider} 播放器`
+    frame.src = url.href
+    frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'
+    frame.allowFullscreen = true
+    frame.referrerPolicy = 'strict-origin-when-cross-origin'
+    host.replaceChildren(frame)
   }
-  frame.title = item.title || `${source.provider} 播放器`
-  frame.src = url.href
-  frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'
-  frame.allowFullscreen = true
-  frame.referrerPolicy = 'strict-origin-when-cross-origin'
-  host.replaceChildren(frame)
 
   let nativePlayer
   let disposed = false
@@ -50,7 +54,10 @@ export function playerFor(host, item, onError, onEnded) {
   let monitor
 
   const ready = (async () => {
-    if (youtube) {
+    if (!frame) {
+      nativePlayer = mountMp4(host, item, onError, ended)
+      await nativePlayer.ready
+    } else if (youtube) {
       youtubeScript ||= loadScript('https://www.youtube.com/iframe_api', () => window.YT?.Player, 'onYouTubeIframeAPIReady')
         .catch((error) => { youtubeScript = undefined; throw error })
       await youtubeScript
@@ -135,7 +142,7 @@ export function playerFor(host, item, onError, onEnded) {
       disposed = true
       clearInterval(monitor)
       if (nativePlayer) Promise.resolve(nativePlayer.destroy()).catch(() => {})
-      frame.remove()
+      frame?.remove()
     },
   }
 }

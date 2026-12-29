@@ -1,4 +1,4 @@
-export function socialPreview(value) {
+export function socialPreview(value, start = null) {
   const url = new URL(value)
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return null
 
@@ -19,6 +19,17 @@ export function socialPreview(value) {
 
   if (url.hostname === 'www.threads.com' && /^\/@[a-zA-Z0-9_.]{1,30}\/post\/[a-zA-Z0-9_-]{1,40}$/.test(url.pathname)) {
     return { url: url.href + '/embed', post: true }
+  }
+  const bili = url.hostname === 'www.bilibili.com' && url.pathname.match(/^\/video\/(BV[a-zA-Z0-9]{10}|av\d+)\/?$/)
+  if (bili) {
+    const embed = new URL('https://player.bilibili.com/player.html')
+    const id = bili[1]
+    embed.searchParams.set(id.startsWith('av') ? 'aid' : 'bvid', id.startsWith('av') ? id.slice(2) : id)
+    const part = url.searchParams.get('p')
+    if (part) embed.searchParams.set('p', part)
+    if (start != null) embed.searchParams.set('t', String(Math.floor(start / 1000)))
+    embed.searchParams.set('autoplay', '0')
+    return { url: embed.href }
   }
   return null
 }

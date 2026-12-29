@@ -121,18 +121,19 @@ function card(db, item, query) {
   const matches = (value) => query && value?.toLocaleLowerCase().includes(query)
   const hints = [matches(label(item)) && '標題', matches(item.platform_title) && item.platform_title !== item.title && '平台標題', matches(item.author) && '作者', matches(item.description) && '說明',
     markers.some((marker) => matches(marker.note)) && '筆記', tags.some((tag) => matches(tag.name)) && '標籤',
-    matches(item.video_url) && '網址'].filter(Boolean)
+    (matches(item.video_url) || matches(item.source_url)) && '網址'].filter(Boolean)
   const link = page({ lib: item.library_id, item: item.id })
   return `<article class="video-card">
     <a class="card-cover" href="${esc(link)}" aria-label="${esc(label(item))}">
-      <span class="cover-fallback" aria-hidden="true">▶</span>
+      <span class="cover-fallback" aria-hidden="true">${source.webpage ? esc(source.provider.slice(0, 2).toUpperCase()) : '▶'}</span>
       ${cover ? `<img src="${esc(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
       <span class="provider-tag">${item.archived ? '已封存' : source.provider}</span>
       ${item.duration_ms ? `<span class="duration-tag">${timestamp(item.duration_ms)}</span>` : ''}
     </a>
     <div class="card-body">
       <h2><a href="${esc(link)}">${esc(label(item))}</a></h2>
-      <p class="card-meta">${item.author ? `${esc(item.author)} · ` : ''}${count} 筆標記</p>
+      <p class="card-meta">${item.author ? `${esc(item.author)} · ` : ''}${source.webpage ? '網頁連結' : `${count} 筆標記`}</p>
+      ${source.webpage && item.description ? `<p class="card-summary">${esc(item.description)}</p>` : ''}
       ${tags.length ? `<div class="tag-list">${tags.map((tag) => `<span>${esc(tag.name)}</span>`).join('')}</div>` : ''}
       ${hints.length ? `<p class="card-meta">符合：${hints.join('、')}</p>` : ''}
       <div class="card-actions">
@@ -152,7 +153,7 @@ export function detailHeader(item, route) {
     ${item.author ? `<p class="card-meta">${esc(item.author)}</p>` : ''}
     <p class="card-meta">本人收錄 · ${esc(formatDate(item.created_at))}${item.updated_at ? ` · 更新 ${esc(formatDate(item.updated_at))}` : ''}</p></div>
     <div class="inline-actions">
-      <a class="button" href="${esc(item.video_url)}" target="_blank" rel="noopener noreferrer">在 ${videoInfo(item.video_url).provider} 開啟</a>
+      ${item.archived ? `<a class="button" href="${esc(item.source_url || item.video_url)}" target="_blank" rel="noopener noreferrer">開啟原連結</a>` : ''}
       ${!item.archived ? action('edit-video', '編輯影片', item.id) : action('restore-video', '還原影片', item.id, 'primary')}
     </div></div>`
 }
@@ -173,9 +174,18 @@ export function detailInfo(db, item) {
 }
 
 export function detailControls(db, route, item, prefs) {
-  const embeddable = videoInfo(item.video_url).embeddable
+  const source = videoInfo(item.video_url)
+  const seekable = source.embeddable || source.startsAt
   const markers = db.markers.filter((marker) => marker.item_id === item.id && !marker.archived)
   const playlist = db.playlists.find((list) => list.id === route.list)
+  if (source.webpage && !playlist && !markers.length) {
+    return item.archived ? '' : `<section class="panel inline-actions" aria-label="連結操作">
+      ${action('refresh-video', '更新連結預覽', item.id)}
+      ${action('copy-video', '複製到資料庫', item.id)}
+      ${action('favorite', item.favorite ? '★ 已收藏' : '☆ 最愛', item.id, item.favorite ? 'selected' : '')}
+      ${action('archive-video', '封存', item.id)}
+    </section>`
+  }
   return `
     ${playlist ? `<section class="panel queue"><h2>${esc(playlist.name)}</h2>
       <div class="inline-actions">${action('next-entry', '下一個')}${action('settings', prefs.autoplay ? '自動播放已開啟' : '播放偏好')}</div>
@@ -190,7 +200,7 @@ export function detailControls(db, route, item, prefs) {
         const markerTags = db.tags.filter((tag) => !tag.archived && db.markerTags.some((entry) => entry.marker_id === marker.id && entry.tag_id === tag.id))
         const range = `${timestamp(marker.time_ms)}${marker.out_ms == null ? '' : ` – ${timestamp(marker.out_ms)}`}`
         return `<li>
-          <div class="marker-time">${!embeddable ? `<strong>${esc(range)}</strong>` : item.archived
+          <div class="marker-time">${!seekable ? `<strong>${esc(range)}</strong>` : item.archived
             ? `<a href="${esc(originalAt(item, marker.time_ms))}" target="_blank" rel="noopener noreferrer">${esc(range)}</a>`
             : action('seek-marker', range, marker.id, 'time-button')}</div>
           ${marker.note ? `<p>${esc(marker.note)}</p>` : ''}

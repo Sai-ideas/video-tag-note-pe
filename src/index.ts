@@ -98,7 +98,7 @@ async function handleRequest(
     const asset = await env.ASSETS.fetch(request)
     const response = new Response(asset.body, asset)
     response.headers.set('Cache-Control', 'private, no-store')
-    response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com https://player.vimeo.com; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://i.ytimg.com https://i.vimeocdn.com https://*.fbcdn.net https://*.cdninstagram.com https://pbs.twimg.com; frame-src https://www.youtube.com https://player.vimeo.com https://www.facebook.com https://platform.twitter.com https://platform.x.com https://www.threads.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com https://player.vimeo.com; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://i.ytimg.com https://i.vimeocdn.com https://*.fbcdn.net https://*.cdninstagram.com https://pbs.twimg.com https://*.hdslb.com https://*.bilivideo.com https://*.dmcdn.net https://*.dailymotion.com https://*.githubusercontent.com https://*.githubassets.com https://upload.wikimedia.org; media-src https://video.twimg.com https://upload.wikimedia.org; frame-src https://www.youtube.com https://player.vimeo.com https://www.facebook.com https://platform.twitter.com https://platform.x.com https://www.threads.com https://player.bilibili.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     return response
   }
 

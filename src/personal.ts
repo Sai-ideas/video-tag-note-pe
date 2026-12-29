@@ -100,8 +100,8 @@ export async function copyVideo(db: D1Database, from: Row, destination: number, 
   const targetArgs = [destination, from.media_key]
   const matching = 'dest.item_id=target.id AND dest.time_ms=m.time_ms AND dest.out_ms IS m.out_ms AND dest.note=m.note'
   const statements = [
-    query(`INSERT INTO library_items (library_id,video_url,title,author,description,thumbnail,duration_ms,platform_title)
-      SELECT ?,video_url,title,author,description,thumbnail,duration_ms,platform_title FROM library_items WHERE id=?
+    query(`INSERT INTO library_items (library_id,video_url,title,author,description,thumbnail,duration_ms,platform_title,source_url)
+      SELECT ?,video_url,title,author,description,thumbnail,duration_ms,platform_title,source_url FROM library_items WHERE id=?
       AND NOT EXISTS (SELECT 1 FROM library_items WHERE library_id=? AND media_key=?)
       ON CONFLICT(library_id,video_url) DO NOTHING`, destination, source, ...targetArgs),
     query(`${withTarget}

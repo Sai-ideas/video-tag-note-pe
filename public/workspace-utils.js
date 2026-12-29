@@ -4,15 +4,24 @@ export const esc = (value = '') => String(value ?? '').replace(/[&<>"']/g, (char
 
 export function videoInfo(value) {
   const url = new URL(value)
-  if (url.hostname === 'www.youtube.com') {
+  if (url.hostname === 'www.youtube.com' && url.pathname === '/watch' && /^[a-zA-Z0-9_-]{11}$/.test(url.searchParams.get('v') || '')) {
     const id = url.searchParams.get('v')
     return { provider: 'YouTube', id, embeddable: true, thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` }
   }
-  if (url.hostname === 'vimeo.com') {
+  if (url.hostname === 'vimeo.com' && /^\/\d+(?:\/[a-zA-Z0-9]+)?$/.test(url.pathname)) {
     const [, id, hash] = url.pathname.split('/')
     return { provider: 'Vimeo', id, hash, embeddable: true, thumbnail: '' }
   }
+  if (/\.mp4$/i.test(url.pathname)) {
+    return { provider: 'MP4', id: url.pathname.split('/').at(-1), embeddable: true, thumbnail: '' }
+  }
+  const bili = url.hostname === 'www.bilibili.com' && url.pathname.match(/^\/video\/(BV[a-zA-Z0-9]{10}|av\d+)\/?$/)
+  if (bili) return { provider: 'Bilibili', id: bili[1], startsAt: true, thumbnail: '' }
   const networks = { 'www.facebook.com': 'Facebook', 'fb.watch': 'Facebook', 'x.com': 'X', 'www.threads.com': 'Threads' }
+  if (!Object.hasOwn(networks, url.hostname)) {
+    const provider = ['www.dailymotion.com', 'dailymotion.com', 'dai.ly'].includes(url.hostname) ? 'Dailymotion' : url.hostname
+    return { provider, id: url.pathname.split('/').filter(Boolean).at(-1), webpage: true, thumbnail: '' }
+  }
   const provider = networks[url.hostname] || url.hostname
   const id = url.searchParams.get('v') || url.pathname.split('/').filter(Boolean).at(-1)
   return { provider, id, embeddable: false, thumbnail: '' }
@@ -20,7 +29,7 @@ export function videoInfo(value) {
 
 export function label(item) {
   const source = videoInfo(item.video_url)
-  return item.title || item.platform_title || `${source.provider} · ${source.id}`
+  return item.title || item.platform_title || (source.id ? `${source.provider} · ${source.id}` : source.provider)
 }
 
 export function formatTime(milliseconds) {
@@ -50,7 +59,8 @@ export function originalAt(item, start) {
   const url = new URL(item.video_url)
   const seconds = Math.floor(start / 1000)
   if (url.hostname === 'www.youtube.com') url.searchParams.set('t', `${seconds}s`)
-  else if (url.hostname === 'vimeo.com') url.hash = `t=${seconds}s`
+  else if (url.hostname === 'vimeo.com' || /\.mp4$/i.test(url.pathname)) url.hash = `t=${seconds}s`
+  else if (url.hostname === 'www.bilibili.com') url.searchParams.set('t', String(seconds))
   return url.href
 }
 
