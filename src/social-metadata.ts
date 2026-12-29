@@ -1,4 +1,4 @@
-import { canonicalVideo } from './video.ts'
+import { canonicalVideo, isMp4, mp4Hosts } from './video.ts'
 
 const empty = { invalid: false, title: '', author: '', description: '', thumbnail: '' }
 
@@ -6,11 +6,12 @@ function platform(url: URL) {
   if (url.hostname === 'www.facebook.com' || url.hostname === 'fb.watch') return 'facebook'
   if (url.hostname === 'www.threads.com') return 'threads'
   if (url.hostname === 'x.com') return 'x'
+  if (url.hostname === 'www.bilibili.com' || url.hostname === 'b23.tv') return 'bilibili'
   return ''
 }
 
 function shortLink(url: URL) {
-  return url.hostname === 'fb.watch' || url.pathname.startsWith('/share/')
+  return ['fb.watch', 'b23.tv'].includes(url.hostname) || url.pathname.startsWith('/share/')
 }
 
 export function acceptsPermalink(original: string, value: string) {
@@ -54,14 +55,36 @@ function decode(value: string) {
   }).trim()
 }
 
+// Fetch metadata only from explicitly supported public publishers and platforms.
+const pageImages: Record<string, string[]> = {
+  'www.bilibili.com': ['.hdslb.com', '.bilivideo.com'],
+  'www.dailymotion.com': ['.dmcdn.net', '.dailymotion.com'],
+  'dailymotion.com': ['.dmcdn.net', '.dailymotion.com'],
+  'dai.ly': ['.dmcdn.net', '.dailymotion.com'],
+  'github.com': ['.githubusercontent.com', '.githubassets.com'],
+  'en.wikipedia.org': ['upload.wikimedia.org'],
+  'zh.wikipedia.org': ['upload.wikimedia.org'],
+}
+
+export async function availableMp4(url: URL) {
+  if (!mp4Hosts.includes(url.hostname)) return false
+  try {
+    const response = await fetch(url.href, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(4000) })
+    return response.ok && response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'video/mp4'
+  } catch { return false }
+}
+
 export function socialThumbnail(value: string, video: string) {
   try {
-    const url = new URL(value)
-    const provider = platform(new URL(video))
+    const page = new URL(video)
+    const url = new URL(value, page)
+    const provider = platform(page)
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 4000) return ''
     const meta = provider === 'facebook' || provider === 'threads'
     const allowed = meta && (url.hostname.endsWith('.fbcdn.net') || url.hostname.endsWith('.cdninstagram.com'))
-    return allowed || (provider === 'x' && url.hostname === 'pbs.twimg.com') ? url.href : ''
+    const pageCover = (pageImages[page.hostname] || []).some((host) =>
+      host.startsWith('.') ? url.hostname.endsWith(host) : url.hostname === host)
+    return allowed || pageCover || (provider === 'x' && url.hostname === 'pbs.twimg.com') ? url.href : ''
   } catch { return '' }
 }
 
@@ -74,11 +97,14 @@ async function readHead(response: Response) {
   if (!reader) return ''
   const decoder = new TextDecoder()
   let html = ''
+  let bytes = 0
   try {
-    while (html.length < 196608 && !/<\/head\s*>/i.test(html)) {
+    while (bytes < 196608 && !/<\/head\s*>/i.test(html)) {
       const { value, done } = await reader.read()
       if (done) break
-      html += decoder.decode(value, { stream: true })
+      const chunk = value.subarray(0, 196608 - bytes)
+      bytes += chunk.length
+      html += decoder.decode(chunk, { stream: true })
     }
   } finally { await reader.cancel().catch(() => {}) }
   return html.split(/<\/head\s*>/i, 1)[0].slice(0, 196608)
@@ -95,11 +121,11 @@ async function openGraph(video: string, signal: AbortSignal) {
       const value = attrs.get('content')
       if (name && value && !tags.has(name)) tags.set(name, value)
     }
-    const title = tags.get('og:title') || tags.get('twitter:title') || ''
+    const title = tags.get('og:title') || tags.get('twitter:title') || decode(html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || '')
     return {
       ...empty,
       title: /^(facebook|threads|x|twitter|log in|login)$/i.test(title) ? '' : title.slice(0, 200),
-      description: (tags.get('og:description') || tags.get('twitter:description') || '').slice(0, 4000),
+      description: (tags.get('og:description') || tags.get('twitter:description') || tags.get('description') || '').slice(0, 4000),
       thumbnail: socialThumbnail(tags.get('og:image') || tags.get('twitter:image') || '', video),
     }
   } catch { return empty }
@@ -125,7 +151,7 @@ async function xPost(video: string, signal: AbortSignal) {
 export async function socialMetadata(video: string) {
   const url = new URL(video)
   const provider = platform(url)
-  if (!provider || shortLink(url)) return empty
+  if (!provider || shortLink(url) || canonicalVideo(video) !== video) return empty
   const signal = AbortSignal.timeout(3500)
   if (provider !== 'x') return openGraph(video, signal)
   const post = await xPost(video, signal)
@@ -134,10 +160,33 @@ export async function socialMetadata(video: string) {
   return { ...post, title: post.title || graph.title, description: post.description || graph.description, thumbnail: graph.thumbnail }
 }
 
+async function dailymotionMetadata(video: string) {
+  const url = new URL(video)
+  const id = url.pathname.match(/^\/(?:video\/)?(x[a-zA-Z0-9]{2,32})\/?$/)?.[1]
+  const signal = AbortSignal.timeout(3500)
+  if (id) {
+    const api = new URL('https://api.dailymotion.com/video/' + id)
+    api.searchParams.set('fields', 'title,description,thumbnail_url')
+    try {
+      const response = await fetch(api, { redirect: 'manual', signal })
+      if (response.ok && response.headers.get('Content-Type')?.includes('application/json')) {
+        const data = await response.json<{ title?: unknown; description?: unknown; thumbnail_url?: unknown }>()
+        const title = typeof data.title === 'string' ? data.title.trim().slice(0, 200) : ''
+        const description = typeof data.description === 'string' ? decode(data.description.replace(/<[^>]*>/g, ' ')).slice(0, 4000) : ''
+        const thumbnail = typeof data.thumbnail_url === 'string' ? socialThumbnail(data.thumbnail_url, video) : ''
+        if (title || description || thumbnail) return { ...empty, title, description, thumbnail }
+      } else await response.body?.cancel()
+    } catch { /* A public page preview may still be available. */ }
+  }
+  return url.hostname === 'dai.ly' ? empty : openGraph(video, signal)
+}
+
 export async function metadata(video: string) {
   const url = new URL(video)
   const youtube = url.hostname === 'www.youtube.com'
-  if (!youtube && url.hostname !== 'vimeo.com') {
+  if (canonicalVideo(video) !== video || (!youtube && url.hostname !== 'vimeo.com')) {
+    if (['www.dailymotion.com', 'dailymotion.com', 'dai.ly'].includes(url.hostname) && !isMp4(url)) return dailymotionMetadata(video)
+    if (Object.hasOwn(pageImages, url.hostname) && !isMp4(url)) return openGraph(video, AbortSignal.timeout(3500))
     return socialMetadata(video)
   }
   const endpoint = new URL(youtube ? 'https://www.youtube.com/oembed' : 'https://vimeo.com/api/oembed.json')

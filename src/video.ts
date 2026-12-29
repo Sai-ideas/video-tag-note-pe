@@ -19,6 +19,14 @@ export function canonicalVideo(value: string): string | null {
         return `https://vimeo.com/${match[1]}${suffix}`
       }
     }
+    if (['www.bilibili.com', 'bilibili.com', 'm.bilibili.com'].includes(url.hostname)) {
+      const id = url.pathname.match(/^\/video\/(BV[a-zA-Z0-9]{10}|av\d+)\/?$/)?.[1]
+      const part = url.searchParams.get('p')
+      if (id) return 'https://www.bilibili.com/video/' + id + '/' + (/^[1-9]\d{0,4}$/.test(part || '') && part !== '1' ? '?p=' + part : '')
+    }
+    if (url.hostname === 'b23.tv' && /^\/[a-zA-Z0-9]{1,40}\/?$/.test(url.pathname)) {
+      return 'https://b23.tv' + url.pathname.replace(/\/$/, '')
+    }
     return canonicalSocialVideo(url)
   } catch {
     return null
@@ -54,7 +62,23 @@ function canonicalSocialVideo(url: URL): string | null {
   return post ? `https://www.facebook.com${path}/` : null
 }
 
+export function publicLink(value: string) {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.href.length > 1000) return null
+    const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
+    if (!domain.test(url.hostname) || /\.(localhost|local|internal|home|lan|onion)$/i.test(url.hostname)) return null
+    return url
+  } catch { return null }
+}
+
+export function isMp4(url: URL) {
+  return /\.mp4$/i.test(url.pathname)
+}
+
+export const mp4Hosts = ['video.twimg.com', 'upload.wikimedia.org']
+
 export function videoKey(video: string) {
-  if (video.startsWith('https://vimeo.com/')) return 'https://vimeo.com/' + new URL(video).pathname.split('/')[1]
-  return video
+  const vimeo = video.match(/^(https:\/\/vimeo\.com\/\d+)(?:\/[a-zA-Z0-9]+)?$/)
+  return vimeo?.[1] ?? video
 }

@@ -25,7 +25,7 @@ before(async () => {
     configPath: 'wrangler.local.jsonc',
     persist: false,
   })
-  for (const file of ['0001_markers.sql', '0002_workspace.sql', '0003_personal_features.sql']) {
+  for (const file of ['0001_markers.sql', '0002_workspace.sql', '0003_personal_features.sql', '0004_link_source.sql']) {
     const migration = await readFile(new URL(`../migrations/${file}`, import.meta.url), 'utf8')
     const parts = migration.split(/(CREATE TRIGGER[\s\S]+?\r?\nEND;)/)
     const statements = parts.flatMap((part) => part.startsWith('CREATE TRIGGER') ? [part] : part.split(';'))
@@ -220,6 +220,19 @@ test('social short links resolve and import public text and thumbnails without f
     calls.push(url.href)
     assert.equal(new Headers(options?.headers).has('Cookie'), false)
     assert.equal(new Headers(options?.headers).has('Authorization'), false)
+    if (url.hostname === 'www.youtube.com') return new Response(null, { status: 404 })
+    if (url.hostname === 'video.twimg.com') {
+      assert.equal(options?.method, 'HEAD')
+      assert.equal(options?.redirect, 'manual')
+      return new Response(null, { headers: { 'Content-Type': url.pathname === '/test.mp4' ? 'video/mp4' : 'text/html' } })
+    }
+    if (url.hostname === 'api.dailymotion.com') {
+      return Response.json({ title: 'Fixture', description: 'Preview description', thumbnail_url: 'https://s1.dmcdn.net/fixture.jpg' })
+    }
+    if (url.hostname === 'www.dailymotion.com') {
+      return new Response('<head><title>Preview fixture</title><meta name="description" content="Public summary">' +
+        '<meta property="og:image" content="https://s1.dmcdn.net/fixture.jpg"></head>', { headers: { 'Content-Type': 'text/html' } })
+    }
     if (url.pathname === '/share/threadFixture') {
       return new Response(null, { status: 302, headers: { Location: '/@example/post/abc_123?tracking=1' } })
     }
@@ -274,6 +287,26 @@ test('social short links resolve and import public text and thumbnails without f
     assert.equal(state.markers.find((entry) => entry.id === marker).out_ms, 12000)
   }
   assert.equal(calls.some((url) => url.includes('outside.example.test')), false)
+  const mp4 = 'https://video.twimg.com/test.mp4?keep=1'
+  const source = 'https://www.dailymotion.com/video/xfixture'
+  await change({ action: 'add-video', library: 1, url: mp4 }, 400)
+  await change({ action: 'add-video', library: 1, url: 'https://video.twimg.com/expired.mp4', mp4_ready: true }, 400)
+  const direct = await change({ action: 'add-video', library: 1, url: mp4, mp4_ready: true, source_url: source })
+  const stored = await proxy.env.DB.prepare('SELECT video_url,source_url,thumbnail FROM library_items WHERE id=?').bind(direct.id).first()
+  assert.deepEqual(stored, { video_url: mp4, source_url: source, thumbnail: 'https://s1.dmcdn.net/fixture.jpg' })
+  const count = calls.length
+  const ordinary = await change({ action: 'add-video', library: 1, url: 'https://example.test/article' })
+  assert.ok(ordinary.id)
+  const firstShowcase = await change({ action: 'add-video', library: 1, url: 'https://vimeo.com/showcase/first' })
+  const secondShowcase = await change({ action: 'add-video', library: 1, url: 'https://vimeo.com/showcase/second' })
+  assert.notEqual(firstShowcase.id, secondShowcase.id)
+  const repeatShowcase = await change({ action: 'add-video', library: 1, url: 'https://vimeo.com/showcase/first' })
+  assert.equal(repeatShowcase.id, firstShowcase.id)
+  assert.equal(calls.length, count)
+  await change({ action: 'add-video', library: 1, url: 'https://unknown.example.test/clip.mp4', mp4_ready: true }, 400)
+  assert.equal(calls.length, count)
+  const unavailable = await change({ action: 'add-video', library: 1, url: 'https://www.youtube.com/watch?v=Unavailable' })
+  assert.ok(unavailable.id)
   const legacy = await proxy.env.DB.prepare("INSERT INTO library_items(library_id,video_url,description) VALUES(1,?,?) RETURNING id")
     .bind('https://www.facebook.com/share/r/abc123/', 'My own description').first()
   await change({ action: 'refresh-video', id: legacy.id })
@@ -288,7 +321,14 @@ test('social short links resolve and import public text and thumbnails without f
   assert.equal(repaired.video_url, permalink)
   assert.equal(repaired.description, 'Public & metadata')
   for (const url of ['https://x.com.example.test/person/status/345678', 'https://www.facebook.com/l.php?u=https://example.test',
-    'https://www.threads.com/@person', 'https://x.com@unrelated.example.test/a/status/1234']) {
+    'https://www.threads.com/@person']) {
+    const count = calls.length
+    const bookmark = await change({ action: 'add-video', library: 1, url })
+    assert.ok(bookmark.id)
+    assert.equal(calls.length, count)
+  }
+  for (const url of ['https://x.com@unrelated.example.test/a/status/1234', 'https://127.0.0.1/article',
+    'https://site.internal/article', 'http://example.com/', 'file:///C:/temp/clip.mp4']) {
     await change({ action: 'add-video', library: 1, url }, 400)
   }
 })
