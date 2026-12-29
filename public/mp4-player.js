@@ -28,7 +28,7 @@ function mediaReady(video, url, event, signal) {
     }
     const options = { once: true, signal: listeners.signal }
     video.addEventListener(event, () => finish(), options)
-    video.addEventListener('error', () => finish(new Error('瀏覽器無法播放這個 MP4，請檢查網址或影片編碼。')), options)
+    video.addEventListener('error', () => finish(new Error('無法在站內播放這個 MP4。來源可能限制網頁載入，或瀏覽器無法解碼。')), options)
     signal?.addEventListener('abort', () => finish(new Error('已關閉播放器。')), options)
     video.src = url
   })

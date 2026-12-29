@@ -1,3 +1,5 @@
+import { bilibiliId } from './social-preview.js'
+
 export const $ = (selector, root = document) => root.querySelector(selector)
 export const esc = (value = '') => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character])
@@ -15,8 +17,8 @@ export function videoInfo(value) {
   if (/\.mp4$/i.test(url.pathname)) {
     return { provider: 'MP4', id: url.pathname.split('/').at(-1), embeddable: true, thumbnail: '' }
   }
-  const bili = url.hostname === 'www.bilibili.com' && url.pathname.match(/^\/video\/(BV[a-zA-Z0-9]{10}|av\d+)\/?$/)
-  if (bili) return { provider: 'Bilibili', id: bili[1], startsAt: true, thumbnail: '' }
+  const bili = bilibiliId(url)
+  if (bili) return { provider: 'Bilibili', id: bili, startsAt: true, thumbnail: '' }
   const networks = { 'www.facebook.com': 'Facebook', 'fb.watch': 'Facebook', 'x.com': 'X', 'www.threads.com': 'Threads' }
   if (!Object.hasOwn(networks, url.hostname)) {
     const provider = ['www.dailymotion.com', 'dailymotion.com', 'dai.ly'].includes(url.hostname) ? 'Dailymotion' : url.hostname
@@ -60,7 +62,7 @@ export function originalAt(item, start) {
   const seconds = Math.floor(start / 1000)
   if (url.hostname === 'www.youtube.com') url.searchParams.set('t', `${seconds}s`)
   else if (url.hostname === 'vimeo.com' || /\.mp4$/i.test(url.pathname)) url.hash = `t=${seconds}s`
-  else if (url.hostname === 'www.bilibili.com') url.searchParams.set('t', String(seconds))
+  else if (bilibiliId(url)) url.searchParams.set('t', String(seconds))
   return url.href
 }
 

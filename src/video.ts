@@ -20,7 +20,7 @@ export function canonicalVideo(value: string): string | null {
       }
     }
     if (['www.bilibili.com', 'bilibili.com', 'm.bilibili.com'].includes(url.hostname)) {
-      const id = url.pathname.match(/^\/video\/(BV[a-zA-Z0-9]{10}|av\d+)\/?$/)?.[1]
+      const id = url.pathname.match(/^\/(?:zh-(?:Hant|Hans)\/)?video\/(BV[a-zA-Z0-9]{10}|av\d+)\/?$/)?.[1]
       const part = url.searchParams.get('p')
       if (id) return 'https://www.bilibili.com/video/' + id + '/' + (/^[1-9]\d{0,4}$/.test(part || '') && part !== '1' ? '?p=' + part : '')
     }
