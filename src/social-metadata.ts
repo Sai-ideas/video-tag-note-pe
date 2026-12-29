@@ -25,6 +25,9 @@ async function publicPage(url: string, signal: AbortSignal) {
 }
 
 export async function resolveVideo(video: string) {
+  // Normalize localized Bilibili URLs already saved as ordinary bookmarks.
+  const canonical = canonicalVideo(video)
+  if (canonical && new URL(canonical).hostname === 'www.bilibili.com') return canonical
   let url = new URL(video)
   const source = platform(url)
   if (!source || !shortLink(url)) return video
@@ -178,7 +181,9 @@ async function dailymotionMetadata(video: string) {
       } else await response.body?.cancel()
     } catch { /* A public page preview may still be available. */ }
   }
-  return url.hostname === 'dai.ly' ? empty : openGraph(video, signal)
+  if (url.hostname === 'dai.ly' && !id) return empty
+  const page = url.hostname === 'dai.ly' ? `https://www.dailymotion.com/video/${id}` : video
+  return openGraph(page, AbortSignal.timeout(3500))
 }
 
 export async function metadata(video: string) {

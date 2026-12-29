@@ -71,6 +71,14 @@ test('assets and API both require an owner token for this app', async () => {
   }
 })
 
+test('the workspace keeps the site referrer on same-origin requests only', async () => {
+  const response = await worker.fetch(request('/', await token()), {
+    ...env,
+    ASSETS: { fetch: () => new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } }) },
+  })
+  assert.equal(response.headers.get('Referrer-Policy'), 'same-origin')
+})
+
 test('a signed owner can save from the configured extension and reload one marker from D1', async () => {
   const marker = {
     id: randomUUID(),
@@ -227,11 +235,19 @@ test('social short links resolve and import public text and thumbnails without f
       return new Response(null, { headers: { 'Content-Type': url.pathname === '/test.mp4' ? 'video/mp4' : 'text/html' } })
     }
     if (url.hostname === 'api.dailymotion.com') {
+      if (url.pathname.endsWith('/xpreview')) return new Response(null, { status: 404 })
       return Response.json({ title: 'Fixture', description: 'Preview description', thumbnail_url: 'https://s1.dmcdn.net/fixture.jpg' })
     }
     if (url.hostname === 'www.dailymotion.com') {
       return new Response('<head><title>Preview fixture</title><meta name="description" content="Public summary">' +
         '<meta property="og:image" content="https://s1.dmcdn.net/fixture.jpg"></head>', { headers: { 'Content-Type': 'text/html' } })
+    }
+    if (url.hostname === 'www.bilibili.com') {
+      assert.equal(url.pathname, '/video/BV1B7411m7LV/')
+      assert.equal(url.search, '?p=2')
+      return new Response('<head><meta property="og:title" content="Bilibili fixture">' +
+        '<meta property="og:image" content="https://i2.hdslb.com/bfs/archive/fixture.jpg"></head>',
+        { headers: { 'Content-Type': 'text/html' } })
     }
     if (url.pathname === '/share/threadFixture') {
       return new Response(null, { status: 302, headers: { Location: '/@example/post/abc_123?tracking=1' } })
@@ -294,6 +310,24 @@ test('social short links resolve and import public text and thumbnails without f
   const direct = await change({ action: 'add-video', library: 1, url: mp4, mp4_ready: true, source_url: source })
   const stored = await proxy.env.DB.prepare('SELECT video_url,source_url,thumbnail FROM library_items WHERE id=?').bind(direct.id).first()
   assert.deepEqual(stored, { video_url: mp4, source_url: source, thumbnail: 'https://s1.dmcdn.net/fixture.jpg' })
+  const preview = await change({ action: 'add-video', library: 1, url: 'https://dai.ly/xpreview' })
+  const card = await proxy.env.DB.prepare('SELECT video_url,title,description,thumbnail FROM library_items WHERE id=?').bind(preview.id).first()
+  assert.deepEqual(card, {
+    video_url: 'https://dai.ly/xpreview', title: 'Preview fixture',
+    description: 'Public summary', thumbnail: 'https://s1.dmcdn.net/fixture.jpg',
+  })
+  const localized = 'https://www.bilibili.com/zh-Hant/video/BV1B7411m7LV/?p=2&vd_source=tracking'
+  const canonicalBili = 'https://www.bilibili.com/video/BV1B7411m7LV/?p=2'
+  const oldBili = await proxy.env.DB.prepare('INSERT INTO library_items(library_id,video_url,description) VALUES(1,?,?) RETURNING id')
+    .bind(localized, 'My Bilibili note').first()
+  await change({ action: 'refresh-video', id: oldBili.id })
+  const updatedBili = await proxy.env.DB.prepare('SELECT video_url,description,thumbnail FROM library_items WHERE id=?')
+    .bind(oldBili.id).first()
+  assert.deepEqual(updatedBili, {
+    video_url: canonicalBili, description: 'My Bilibili note', thumbnail: 'https://i2.hdslb.com/bfs/archive/fixture.jpg',
+  })
+  const newBili = await change({ action: 'add-video', library: 1, url: localized.replace('zh-Hant', 'zh-Hans') })
+  assert.equal(newBili.id, oldBili.id)
   const count = calls.length
   const ordinary = await change({ action: 'add-video', library: 1, url: 'https://example.test/article' })
   assert.ok(ordinary.id)
