@@ -1,7 +1,7 @@
 import { activeLibrary, checkFolder, flag, idsOf, now, optionalId, requireRow, WorkspaceError, type Row, type SqlValue } from './personal.ts'
 
 const snapshots = {
-  video: "SELECT json_object('title',title,'description',description,'archived',archived,'tags',json((SELECT json_group_array(tag_id) FROM item_tags WHERE item_id=library_items.id)),'folders',json((SELECT json_group_array(folder_id) FROM item_folders WHERE item_id=library_items.id))) FROM library_items WHERE id=?",
+  video: "SELECT json_object('title',title,'description',description,'thumbnail',thumbnail,'archived',archived,'tags',json((SELECT json_group_array(tag_id) FROM item_tags WHERE item_id=library_items.id)),'folders',json((SELECT json_group_array(folder_id) FROM item_folders WHERE item_id=library_items.id))) FROM library_items WHERE id=?",
   marker: "SELECT json_object('start',time_ms,'end',out_ms,'note',note,'archived',archived,'tags',json((SELECT json_group_array(tag_id) FROM marker_tags WHERE marker_id=markers.id))) FROM markers WHERE id=?",
   folder: "SELECT json_object('name',name,'archived',archived,'parent',parent_id) FROM folders WHERE id=?",
   tag: "SELECT json_object('name',name,'archived',archived) FROM tags WHERE id=?",
@@ -27,7 +27,7 @@ export async function recordRevision(
 }
 
 type Snapshot = {
-  title?: string; description?: string; name?: string; archived: number; parent?: number | null;
+  title?: string; description?: string; thumbnail?: string; name?: string; archived: number; parent?: number | null;
   tags?: number[]; folders?: number[];
   start?: number; end?: number | null; note?: string;
   entries?: { item: number; marker: string | null; position: number }[];
@@ -69,8 +69,8 @@ export async function restoreRevision(db: D1Database, entryId: number) {
   }
   switch (kind) {
     case 'video':
-      changes.push(query(`UPDATE library_items SET title=?,description=?,archived=?,updated_at=${now} WHERE id=?`,
-        before.title ?? '', before.description ?? '', archive, id))
+      changes.push(query(`UPDATE library_items SET title=?,description=?,thumbnail=COALESCE(?,thumbnail),archived=?,updated_at=${now} WHERE id=?`,
+        before.title ?? '', before.description ?? '', before.thumbnail ?? null, archive, id))
       await relation('item_tags', 'tag_id', 'tags', before.tags)
       await relation('item_folders', 'folder_id', 'folders', before.folders)
       break

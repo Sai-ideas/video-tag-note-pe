@@ -1,6 +1,6 @@
-import { $, api, esc, label, originalAt, parseTime, timestamp, videoInfo } from './workspace-utils.js'
+import { $, api, esc, label, originalAt, parseTime, timestamp, videoInfo, supportsMarkers, thumbnailSrc } from './workspace-utils.js'
 import { playerFor } from './player.js'
-import { probeMp4 } from './mp4-player.js'
+import { probeMp4, watchMp4Covers } from './mp4-player.js'
 import { socialPreview, loadSocialPreview } from './social-preview.js'
 import {
   activityView, archiveView, chooser, detailControls, detailHeader, detailInfo, folderList, formField,
@@ -21,6 +21,7 @@ let playerKey
 let editorAction
 let loadRevision = 0
 let statusTimer
+let stopMp4Covers
 const state = { query: '', tags: new Set(), includeArchive: false }
 const activityPages = new Map()
 
@@ -106,10 +107,15 @@ function notice(message) {
 
 function updateResults() {
   const holder = $('#video-results')
-  if (holder) holder.innerHTML = videoResults(db, route, state)
+  if (!holder) return
+  stopMp4Covers?.()
+  holder.innerHTML = videoResults(db, route, state)
+  stopMp4Covers = watchMp4Covers(holder)
 }
 
 function render() {
+  stopMp4Covers?.()
+  stopMp4Covers = undefined
   const next = readRoute()
   if (route?.lib !== next.lib || route?.folder !== next.folder || route?.filter !== next.filter) {
     state.query = ''
@@ -158,43 +164,66 @@ function renderDetail(item) {
     const source = videoInfo(item.video_url)
     const entry = db.entries.find((candidate) => candidate.id === route.entry && candidate.item_id === item.id && candidate.playlist_id === route.list)
     const clip = entry?.marker_id && db.markers.find((marker) => marker.id === entry.marker_id && !marker.archived)
-    const referenceTime = clip?.time_ms ?? route.at
+    const referenceTime = route.at ?? clip?.time_ms
     const preview = socialPreview(item.video_url, referenceTime)
     const shortLink = new URL(item.video_url).pathname.startsWith('/share/') || ['fb.watch', 'b23.tv'].includes(new URL(item.video_url).hostname)
-    const external = `<div class="empty external-player" id="preview-fallback">
-      ${item.thumbnail ? `<img class="social-cover" src="${esc(item.thumbnail)}" referrerpolicy="no-referrer" alt="">` : ''}
-      <strong>${esc(source.provider)}</strong>
-      ${referenceTime == null ? '' : `<p>參考時間 ${timestamp(referenceTime)}</p>`}
-    </div>`
+    const cover = thumbnailSrc(item, source)
     const original = item.source_url || item.video_url
-    const toolbar = `<div class="inline-actions player-tools" role="group" aria-label="播放工具">
-      ${preview && !source.startsAt ? '<button type="button" id="load-social-preview" aria-pressed="false">載入站內播放</button>' : ''}
+    const playback = `<div class="media-stage">
+      <div class="screen" id="player" hidden></div>
+      <div class="media-preview" id="preview-fallback">
+        ${!item.archived && cover ? `<img class="social-cover" src="${esc(cover)}" referrerpolicy="no-referrer" alt="">` : ''}
+        <div class="media-caption"><strong>${item.archived ? '已封存' : esc(source.provider)}</strong>
+          ${referenceTime == null ? '' : `<p>參考時間 ${timestamp(referenceTime)}</p>`}</div>
+      </div>
+    </div>
+    <p id="player-status" class="field-error" role="status" hidden></p>`
+    const toolbar = `<div class="inline-actions player-tools" role="group" aria-label="來源連結與播放">
       <a class="button" href="${esc(original)}" target="_blank" rel="noopener noreferrer">開啟原連結</a>
       ${item.source_url ? `<a class="button" href="${esc(item.video_url)}" target="_blank" rel="noopener noreferrer">開啟 MP4</a>` : ''}
+      ${preview && !source.startsAt ? '<button type="button" id="toggle-social-preview">載入站內播放</button>' : ''}
+      ${preview?.alternate ? '<button type="button" id="alternate-social-preview">改用貼文播放</button>' : ''}
       ${shortLink ? '<button type="button" data-action="set-permalink">填入原貼文網址</button>' : ''}
     </div>`
-    const embedded = '<div class="screen" id="player"></div><p id="player-status" class="field-error" role="status" hidden></p>'
-    const playback = item.archived ? '<div class="empty">影片已封存。</div>' : source.embeddable ? embedded : external
     content.innerHTML = `<div id="detail-header"></div><div class="detail-layout">
-      <div><div id="play-area">${playback}</div>${item.archived ? '' : toolbar}<div id="detail-info"></div></div><div id="detail-controls"></div></div>`
+      <div>${playback}${item.archived ? '' : toolbar}<div id="detail-info"></div></div><div id="detail-controls"></div></div>`
     playerKey = key
-    $('#load-social-preview')?.addEventListener('click', (event) => {
-      const button = event.currentTarget
-      const mounted = $('#play-area .social-frame')
-      if (mounted) mounted.remove()
-      else loadSocialPreview($('#play-area'), preview, source.provider)
-      $('#preview-fallback').hidden = !mounted
-      button.setAttribute('aria-pressed', String(!mounted))
-      button.textContent = mounted ? '載入站內播放' : '關閉站內播放'
-    })
-    if (!item.archived && source.startsAt && preview) {
-      $('#preview-fallback').hidden = true
-      loadSocialPreview($('#play-area'), preview, source.provider)
+    const host = $('#player')
+    const fallback = $('#preview-fallback')
+    const status = $('#player-status')
+    const toggle = $('#toggle-social-preview')
+    const alternate = $('#alternate-social-preview')
+    const showFallback = (message = '') => {
+      host.replaceChildren()
+      host.hidden = true
+      fallback.hidden = false
+      status.textContent = message
+      status.hidden = !message
+      if (toggle) toggle.textContent = '載入站內播放'
+      if (alternate) alternate.hidden = false
+    }
+    if (!item.archived && preview) {
+      const showSocial = (variant) => {
+        loadSocialPreview(host, variant, source.provider, () => {
+          if (host.isConnected) showFallback('站內播放器無法載入。')
+        })
+        fallback.hidden = true
+        status.hidden = true
+        if (toggle) toggle.textContent = '顯示連結預覽'
+        if (alternate) alternate.hidden = !variant.alternate
+      }
+      toggle?.addEventListener('click', () => host.hidden ? showSocial(preview) : showFallback())
+      alternate?.addEventListener('click', () => showSocial({ url: preview.alternate, post: true }))
+      if (preview.automatic) showSocial(preview)
     }
     if (!item.archived && source.embeddable) {
-      player = playerFor($('#player'), item, (message) => {
-        const status = $('#player-status')
-        if (status) { status.textContent = message; status.hidden = false }
+      host.hidden = false
+      fallback.hidden = true
+      player = playerFor(host, item, (message) => {
+        if (!host.isConnected) return
+        player?.destroy()
+        player = undefined
+        showFallback(message)
       }, () => { if (route.list && prefs.autoplay) advance(false) })
       if (entry) void player.play(clip?.time_ms || 0, clip?.out_ms ?? null, prefs.loopClip, prefs.autoplay, true)
         .catch((error) => notice(error.message))
@@ -265,22 +294,43 @@ function nameEditor(title, value, submit, remove, additional = '') {
   (data) => submit(data.get('name'), data))
 }
 
+async function readMarkerTime(mounted, timeout = 1000) {
+  const unavailable = new Error('暫時無法讀取目前播放時間。')
+  if (!mounted) throw unavailable
+  let timer
+  try {
+    const time = await Promise.race([
+      mounted.time(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(unavailable), timeout) }),
+    ])
+    if (player !== mounted || !Number.isFinite(time) || time < 0) throw unavailable
+    return time
+  } catch { throw unavailable }
+  finally { clearTimeout(timer) }
+}
+
 async function openMarker(id) {
   const row = db.markers.find((marker) => marker.id === id)
   const item = db.items.find((candidate) => candidate.id === route.item && candidate.library_id === route.lib)
-  if (!item) return
+  if (!item || item.archived) return
+  const source = videoInfo(item.video_url)
+  if (!supportsMarkers(source)) return
   let start = row?.time_ms ?? 0
   if (!row && player) {
-    try { start = await Promise.race([player.time(), new Promise((resolve) => setTimeout(() => resolve(0), 400))]) } catch { start = 0 }
+    try { start = await readMarkerTime(player, 400) } catch { /* The editor can accept a manual time. */ }
   }
+  if (route.item !== item.id || route.lib !== item.library_id) return
+  const timeButton = (field, caption) => player && source.embeddable
+    ? `<button type="button" data-action="use-time" data-id="${field}"
+        aria-label="帶入目前播放時間至${caption}">帶入目前播放時間</button>`
+    : ''
   const choices = db.tags.filter((tag) => !tag.archived && tag.library_id === item.library_id).map((tag) => [tag.id, tag.name])
   const assigned = row ? db.markerTags.filter((link) => link.marker_id === id).map((link) => link.tag_id) : []
   showEditor(row ? '編輯時間標記' : '新增時間標記',
-    formField('start', '開始時間', timestamp(start), { required: true }) +
-    formField('end', '結束時間（選填）', row?.out_ms == null ? '' : timestamp(row.out_ms)) +
+    formField('start', '開始時間', timestamp(start), { required: true, action: timeButton('start', '開始時間') }) +
+    formField('end', '結束時間（選填）', row?.out_ms == null ? '' : timestamp(row.out_ms), { action: timeButton('end', '結束時間') }) +
     formField('note', '筆記', row?.note || '', { rows: 4 }) +
-    (choices.length ? chooser('tags', '分類標籤', choices, assigned, true) : '') +
-    (player ? '<button type="button" data-action="use-time">帶入目前播放時間</button>' : ''),
+    (choices.length ? chooser('tags', '分類標籤', choices, assigned, true) : ''),
   (data) => update({
     action: 'save-marker', id: row?.id, item: item.id, start: parseTime(data.get('start')),
     end: data.get('end').trim() ? parseTime(data.get('end')) : null,
@@ -289,13 +339,16 @@ async function openMarker(id) {
 }
 
 function editVideo(item) {
+  const xPost = /^https:\/\/x\.com\/i\/web\/status\/\d+$/.test(item.video_url)
   const tags = db.tags.filter((tag) => !tag.archived && tag.library_id === item.library_id).map((tag) => [tag.id, tag.name])
   const folders = folderList(db, item.library_id).map((folder) => [folder.id, '　'.repeat(folder.depth) + folder.name])
   showEditor('編輯影片', formField('title', '標題', item.title, { limit: 200 }) +
     formField('description', '說明', item.description, { rows: 4, limit: 4000 }) +
+    (xPost ? formField('thumbnail', 'X 封面圖片網址（選填）', item.thumbnail, { limit: 4000 }) : '') +
     (folders.length ? chooser('folders', '資料夾', folders, db.itemFolders.filter((link) => link.item_id === item.id).map((link) => link.folder_id), true) : '') +
     (tags.length ? chooser('tags', '分類標籤', tags, db.itemTags.filter((link) => link.item_id === item.id).map((link) => link.tag_id), true) : ''),
   (data) => update({ action: 'edit-video', id: item.id, title: data.get('title'), description: data.get('description'),
+    ...(xPost && data.get('thumbnail') !== item.thumbnail ? { thumbnail: data.get('thumbnail') } : {}),
     tags: ids(data, 'tags'), folders: ids(data, 'folders') }))
 }
 
@@ -488,6 +541,11 @@ async function handleAction(action, id) {
         (data) => update({ action: 'refresh-video', id: route.item, url: data.get('url') }))
       return
     }
+    case 'refresh-x-thumbnail':
+      notice('正在讀取 X 縮圖…')
+      await update({ action, id: numeric })
+      notice('已更新 X 縮圖。')
+      return
     case 'refresh-video': {
       const result = await update({ action, id: numeric })
       notice(result.available ? '已更新可取得的影片資訊。' : '平台目前未提供可更新的公開資訊。')
@@ -547,9 +605,16 @@ async function handleAction(action, id) {
       }
       return
     }
-    case 'use-time':
-      if (player) $('#field-start').value = timestamp(await player.time())
+    case 'use-time': {
+      const field = ['start', 'end'].includes(id) && editorForm.elements.namedItem(id)
+      if (!field) return
+      const time = await readMarkerTime(player)
+      if (editor.open && field.isConnected) {
+        field.value = timestamp(time)
+        editorStatus.hidden = true
+      }
       return
+    }
     case 'new-playlist':
     case 'new-cliplist':
       nameEditor(action === 'new-cliplist' ? '新增片段清單' : '新增播放清單', '', async (name) => {

@@ -10,16 +10,20 @@ export function socialPreview(value, start = null) {
   if (url.hostname === 'www.facebook.com') {
     const video = url.pathname === '/watch/' && /^\d+$/.test(url.searchParams.get('v') || '')
     const reel = /^\/reel\/\d+\/$/.test(url.pathname)
-    const post = /^\/[a-zA-Z0-9_.]+\/(?:posts|permalink)\/[a-zA-Z0-9]+\/$/.test(url.pathname)
+    const post = /^\/(?:[a-zA-Z0-9_.]+|groups\/[a-zA-Z0-9_.-]+)\/(?:posts|permalink)\/[a-zA-Z0-9]{1,120}\/$/.test(url.pathname)
     if (!video && !reel && !post) return null
     const embed = new URL(post ? '/plugins/post.php' : '/plugins/video.php', url.origin)
     const permalink = video ? 'https://www.facebook.com/video.php?v=' + url.searchParams.get('v') : url.href
     embed.search = new URLSearchParams({ href: permalink, show_text: 'false', width: '560' })
-    return { url: embed.href, post }
+    const postUrl = new URL('/plugins/post.php', url.origin)
+    postUrl.search = new URLSearchParams({ href: url.href, width: '560' })
+    return { url: embed.href, post, automatic: !post, alternate: !post ? postUrl.href : '' }
   }
 
   if (url.hostname === 'x.com' && /^\/i\/web\/status\/\d+$/.test(url.pathname)) {
-    return { url: 'https://platform.twitter.com/embed/Tweet.html?id=' + url.pathname.split('/').at(-1) + '&dnt=true', post: true }
+    const embed = new URL('https://platform.twitter.com/embed/Tweet.html')
+    embed.search = new URLSearchParams({ id: url.pathname.split('/').at(-1), dnt: 'true', theme: 'dark' })
+    return { url: embed.href, post: true, automatic: true }
   }
 
   if (url.hostname === 'www.threads.com' && /^\/@[a-zA-Z0-9_.]{1,30}\/post\/[a-zA-Z0-9_-]{1,40}$/.test(url.pathname)) {
@@ -33,19 +37,20 @@ export function socialPreview(value, start = null) {
     if (part && /^[1-9]\d{0,4}$/.test(part)) embed.searchParams.set('p', part)
     if (start != null) embed.searchParams.set('t', String(Math.floor(start / 1000)))
     embed.searchParams.set('autoplay', '0')
-    return { url: embed.href }
+    return { url: embed.href, automatic: true }
   }
   return null
 }
 
-export function loadSocialPreview(host, preview, provider) {
+export function loadSocialPreview(host, preview, provider, onError) {
   const frame = document.createElement('iframe')
   frame.title = provider + ' 站內播放'
   frame.referrerPolicy = 'no-referrer'
+  frame.allow = 'fullscreen; encrypted-media; picture-in-picture'
   frame.allowFullscreen = true
+  frame.addEventListener('error', onError, { once: true })
   frame.src = preview.url
-  const screen = document.createElement('div')
-  screen.className = preview.post ? 'screen social-frame social-post' : 'screen social-frame'
-  screen.append(frame)
-  host.append(screen)
+  host.classList.toggle('social-post', Boolean(preview.post))
+  host.replaceChildren(frame)
+  host.hidden = false
 }

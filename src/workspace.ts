@@ -1,6 +1,7 @@
 import { canonicalVideo, isMp4, mp4Hosts, publicLink, videoKey } from './video.ts'
-import { acceptsPermalink, availableMp4, metadata, resolveVideo } from './social-metadata.ts'
+import { acceptsPermalink, availableMp4, metadata, previewImage, resolveVideo, socialThumbnail } from './social-metadata.ts'
 import { recordRevision, restoreRevision } from './history.ts'
+import { xEmbedCover } from './x-cover.ts'
 import {
   activeLibrary, checkFolder, copyVideo, flag, idOf, idsOf, now, optionalId, requireRow, requiredText,
   savePreferences, text, timeOf, WorkspaceError, type Payload, type Row, type SqlValue,
@@ -27,7 +28,7 @@ export async function workspaceState(db: D1Database) {
   return Object.fromEntries(keys.map((key, index) => [key, rows[index].results]))
 }
 
-export async function updateWorkspace(db: D1Database, input: Payload) {
+export async function updateWorkspace(db: D1Database, input: Payload, browser?: BrowserRun) {
   const query = (sql: string, ...args: SqlValue[]) => db.prepare(sql).bind(...args)
   const run = (sql: string, ...args: SqlValue[]) => query(sql, ...args).run()
   const inActiveLibrary = async (record: Row | null) => {
@@ -140,6 +141,24 @@ export async function updateWorkspace(db: D1Database, input: Payload) {
         if (!saved.archived) await run('UPDATE library_items SET duration_ms=? WHERE id=? AND duration_ms IS NULL', timeOf(input.duration), id)
         return { id }
       }
+      case 'refresh-x-thumbnail': {
+        const id = idOf(input.id)
+        const saved = await item(id)
+        if (saved.archived) throw new WorkspaceError('請先還原影片。')
+        const video = String(saved.video_url)
+        const thumbnail = await xEmbedCover(browser, video)
+        const current = await item(id)
+        if (current.archived || current.video_url !== video || current.thumbnail !== saved.thumbnail) {
+          throw new WorkspaceError('收錄項目已更新，請重新整理後再試。', 409)
+        }
+        if (thumbnail !== saved.thumbnail) {
+          await recordRevision(db, Number(saved.library_id), 'video', id, '更新 X 縮圖', [
+            query(`UPDATE library_items SET thumbnail=?,updated_at=${now} WHERE id=? AND archived=0 AND video_url=? AND thumbnail=?`,
+              thumbnail, id, video, saved.thumbnail),
+          ])
+        }
+        return { id }
+      }
       case 'refresh-video': {
         const id = idOf(input.id)
         const saved = await item(id)
@@ -159,11 +178,14 @@ export async function updateWorkspace(db: D1Database, input: Payload) {
             AND other.id<>library_items.id AND other.media_key=?)`
         const result = await run(`UPDATE library_items SET
           video_url=CASE WHEN ${conflict} THEN video_url ELSE ? END,
-          title=COALESCE(NULLIF(title,''),?), platform_title=COALESCE(NULLIF(?,''),platform_title),
-          author=COALESCE(NULLIF(?,''),author), thumbnail=COALESCE(NULLIF(?,''),thumbnail),
+          title=CASE WHEN title='' OR title=platform_title THEN COALESCE(NULLIF(?,''),title) ELSE title END,
+          platform_title=COALESCE(NULLIF(?,''),platform_title),
+          author=COALESCE(NULLIF(?,''),author),
+          thumbnail=COALESCE(NULLIF(CASE WHEN ? THEN thumbnail ELSE '' END,''),NULLIF(?,''),thumbnail),
           description=COALESCE(NULLIF(description,''),?) WHERE id=? AND video_url=? AND archived=0
           AND (?=0 OR NOT ${conflict}) RETURNING video_url`,
-          videoKey(video), video, data.title, data.title, data.author, data.thumbnail, data.description, id, original,
+          videoKey(video), video, data.title, data.title, data.author,
+          Number(new URL(video).hostname === 'x.com'), data.thumbnail, data.description, id, original,
           Number(input.url !== undefined), videoKey(video))
         const updated = result.results[0]
         if (input.url !== undefined && !updated) {
@@ -180,9 +202,23 @@ export async function updateWorkspace(db: D1Database, input: Payload) {
         const description = input.description === undefined ? String(saved.description) : text(input.description, 4000)
         const tags = input.tags === undefined ? null : idsOf(input.tags)
         const folders = input.folders === undefined ? null : idsOf(input.folders)
+        let thumbnail = null
+        if (input.thumbnail !== undefined) {
+          const video = String(saved.video_url)
+          if (!/^https:\/\/x\.com\/i\/web\/status\/\d+$/.test(video)) throw new WorkspaceError('這個來源不支援指定 X 封面。')
+          const value = text(input.thumbnail, 4000)
+          thumbnail = value ? socialThumbnail(value, video) : ''
+          if (value && !thumbnail) throw new WorkspaceError('請貼上 pbs.twimg.com 的公開 HTTPS 圖片網址。')
+          if (thumbnail && thumbnail !== saved.thumbnail) {
+            const image = await previewImage(thumbnail)
+            if (!image) throw new WorkspaceError('無法載入這個封面，請確認圖片網址仍可使用。')
+            await image.body?.cancel()
+          }
+        }
         await recordRevision(db, library, 'video', id, `編輯影片「${title || saved.title || saved.video_url}」`, [
-          query(`UPDATE library_items SET title=COALESCE(?,title),description=COALESCE(?,description),updated_at=${now} WHERE id=? AND archived=0`,
-            input.title === undefined ? null : title, input.description === undefined ? null : description, id),
+          query(`UPDATE library_items SET title=COALESCE(?,title),description=COALESCE(?,description),
+            thumbnail=COALESCE(?,thumbnail),updated_at=${now} WHERE id=? AND archived=0`,
+            input.title === undefined ? null : title, input.description === undefined ? null : description, thumbnail, id),
           ...(tags ? replaceItemLinks(db, 'item_tags', 'tags', 'tag_id', id, library, tags) : []),
           ...(folders ? replaceItemLinks(db, 'item_folders', 'folders', 'folder_id', id, library, folders) : []),
         ])

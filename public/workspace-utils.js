@@ -29,6 +29,19 @@ export function videoInfo(value) {
   return { provider, id, embeddable: false, thumbnail: '' }
 }
 
+export function supportsMarkers(source) {
+  return Boolean(source.embeddable || source.startsAt)
+}
+
+export function thumbnailSrc(item, source = videoInfo(item.video_url)) {
+  if (!item.thumbnail) return source.thumbnail
+  if (['YouTube', 'Vimeo'].includes(source.provider)) return item.thumbnail
+  // A different image URL should bypass a prior cover's short browser cache.
+  let version = 0
+  for (const character of item.thumbnail) version = (Math.imul(version, 31) + character.codePointAt(0)) | 0
+  return '/api/thumbnail?' + new URLSearchParams({ id: item.id, v: version.toString(36) })
+}
+
 export function label(item) {
   const source = videoInfo(item.video_url)
   return item.title || item.platform_title || (source.id ? `${source.provider} · ${source.id}` : source.provider)

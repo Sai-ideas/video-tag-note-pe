@@ -62,10 +62,10 @@ function canonicalSocialVideo(url: URL): string | null {
   return post ? `https://www.facebook.com${path}/` : null
 }
 
-export function publicLink(value: string) {
+export function publicLink(value: string, maxLength = 1000) {
   try {
     const url = new URL(value)
-    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.href.length > 1000) return null
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.href.length > maxLength) return null
     const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
     if (!domain.test(url.hostname) || /\.(localhost|local|internal|home|lan|onion)$/i.test(url.hostname)) return null
     return url
@@ -76,7 +76,7 @@ export function isMp4(url: URL) {
   return /\.mp4$/i.test(url.pathname)
 }
 
-export const mp4Hosts = ['video.twimg.com', 'upload.wikimedia.org']
+export const mp4Hosts = ['video.twimg.com', 'upload.wikimedia.org', 'packaged-media.redd.it']
 
 export function videoKey(video: string) {
   const vimeo = video.match(/^(https:\/\/vimeo\.com\/\d+)(?:\/[a-zA-Z0-9]+)?$/)
