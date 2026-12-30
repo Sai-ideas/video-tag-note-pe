@@ -1,11 +1,11 @@
-import { canonicalVideo, isMp4, mp4Hosts } from './video.ts'
+import { canonicalVideo, isMp4, mp4Hosts, publicLink } from './video.ts'
 
 const empty = { invalid: false, title: '', author: '', description: '', thumbnail: '' }
 
 function platform(url: URL) {
-  if (url.hostname === 'www.facebook.com' || url.hostname === 'fb.watch') return 'facebook'
-  if (url.hostname === 'www.threads.com') return 'threads'
-  if (url.hostname === 'x.com') return 'x'
+  if (['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch'].includes(url.hostname)) return 'facebook'
+  if (['www.threads.com', 'threads.com', 'www.threads.net', 'threads.net'].includes(url.hostname)) return 'threads'
+  if (['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.x.com', 'mobile.twitter.com'].includes(url.hostname)) return 'x'
   if (url.hostname === 'www.bilibili.com' || url.hostname === 'b23.tv') return 'bilibili'
   return ''
 }
@@ -22,6 +22,63 @@ export function acceptsPermalink(original: string, value: string) {
 
 async function publicPage(url: string, signal: AbortSignal) {
   return fetch(url, { redirect: 'manual', signal, headers: { Accept: 'text/html' } })
+}
+
+async function fetchPublicPreview(url: URL, accept: string, signal: AbortSignal, provider = '') {
+  for (let hop = 0; hop <= 3; hop++) {
+    const response = await fetch(url.href, { redirect: 'manual', signal, headers: { Accept: accept } })
+    if (response.status < 300 || response.status >= 400) return { response, url }
+    await response.body?.cancel()
+    const location = response.headers.get('Location')
+    const target = location && publicLink(new URL(location, url).href, 4000)
+    if (!target || (provider && platform(target) !== provider)) break
+    url = target
+  }
+  return null
+}
+
+export async function previewImage(value: string) {
+  const url = publicLink(value, 4000)
+  if (!url) return null
+  try {
+    const result = await fetchPublicPreview(url, 'image/avif,image/webp,image/png,image/jpeg,image/gif', AbortSignal.timeout(4000))
+    if (!result) return null
+    const { response } = result
+    const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() || ''
+    const limit = 4 * 1024 * 1024
+    if (!response.ok || !/^image\/(?:avif|webp|png|jpeg|gif|x-icon|vnd\.microsoft\.icon)$/.test(type) ||
+      Number(response.headers.get('Content-Length')) > limit) {
+      await response.body?.cancel()
+      return null
+    }
+    const reader = response.body?.getReader()
+    if (!reader) return null
+    const parts: Uint8Array[] = []
+    let size = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > limit) return null
+        parts.push(value)
+      }
+    } finally { await reader.cancel().catch(() => {}) }
+    if (!size) return null
+    const body = new Uint8Array(size)
+    let offset = 0
+    for (const part of parts) {
+      body.set(part, offset)
+      offset += part.byteLength
+    }
+    return new Response(body, { headers: {
+      'Content-Type': type,
+      'Cache-Control': 'private, max-age=300',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'X-Content-Type-Options': 'nosniff',
+    } })
+  } catch { return null }
 }
 
 export async function resolveVideo(video: string) {
@@ -58,7 +115,7 @@ function decode(value: string) {
   }).trim()
 }
 
-// Fetch metadata only from explicitly supported public publishers and platforms.
+// Platforms may restrict which CDNs supply previews. Generic sites use the public image proxy.
 const pageImages: Record<string, string[]> = {
   'www.bilibili.com': ['.hdslb.com', '.bilivideo.com'],
   'www.dailymotion.com': ['.dmcdn.net', '.dailymotion.com'],
@@ -79,14 +136,16 @@ export async function availableMp4(url: URL) {
 
 export function socialThumbnail(value: string, video: string) {
   try {
+    if (!value) return ''
     const page = new URL(video)
-    const url = new URL(value, page)
+    const url = publicLink(new URL(value, page).href, 4000)
+    if (!url) return ''
     const provider = platform(page)
-    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 4000) return ''
     const meta = provider === 'facebook' || provider === 'threads'
     const allowed = meta && (url.hostname.endsWith('.fbcdn.net') || url.hostname.endsWith('.cdninstagram.com'))
     const pageCover = (pageImages[page.hostname] || []).some((host) =>
       host.startsWith('.') ? url.hostname.endsWith(host) : url.hostname === host)
+    if (!provider && !Object.hasOwn(pageImages, page.hostname)) return url.href
     return allowed || pageCover || (provider === 'x' && url.hostname === 'pbs.twimg.com') ? url.href : ''
   } catch { return '' }
 }
@@ -115,21 +174,33 @@ async function readHead(response: Response) {
 
 async function openGraph(video: string, signal: AbortSignal) {
   try {
-    const html = await readHead(await publicPage(video, signal))
-    const tags = new Map<string, string>()
+    const source = publicLink(video)
+    if (!source) return empty
+    const result = await fetchPublicPreview(source, 'text/html', signal, platform(source))
+    if (!result) return empty
+    const html = await readHead(result.response)
+    const tags = new Map<string, string[]>()
     for (const meta of html.matchAll(/<meta\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)) {
-      const attrs = new Map([...meta[0].matchAll(/\b(property|name|content)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)]
-        .map((attr) => [attr[1].toLowerCase(), decode(attr[2] ?? attr[3])]))
-      const name = attrs.get('property') || attrs.get('name')
+      const attrs = new Map([...meta[0].matchAll(/\s(property|name|content)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi)]
+        .map((attr) => [attr[1].toLowerCase(), decode(attr[2] ?? attr[3] ?? attr[4])]))
+      const name = (attrs.get('property') || attrs.get('name'))?.toLowerCase()
       const value = attrs.get('content')
-      if (name && value && !tags.has(name)) tags.set(name, value)
+      if (name && value) {
+        const values = tags.get(name) ?? []
+        values.push(value)
+        tags.set(name, values)
+      }
     }
-    const title = tags.get('og:title') || tags.get('twitter:title') || decode(html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || '')
+    const first = (...names: string[]) => names.map((name) => tags.get(name)?.[0]).find(Boolean) || ''
+    const title = first('og:title', 'twitter:title') || decode(html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || '')
+    const images = ['og:image:secure_url', 'og:image', 'og:image:url', 'twitter:image', 'twitter:image:src']
+      .flatMap((name) => tags.get(name) ?? [])
+    const thumbnail = images.map((image) => socialThumbnail(image, result.url.href)).find(Boolean) || ''
     return {
       ...empty,
       title: /^(facebook|threads|x|twitter|log in|login)$/i.test(title) ? '' : title.slice(0, 200),
-      description: (tags.get('og:description') || tags.get('twitter:description') || tags.get('description') || '').slice(0, 4000),
-      thumbnail: socialThumbnail(tags.get('og:image') || tags.get('twitter:image') || '', video),
+      description: first('og:description', 'twitter:description', 'description').slice(0, 4000),
+      thumbnail,
     }
   } catch { return empty }
 }
@@ -154,12 +225,10 @@ async function xPost(video: string, signal: AbortSignal) {
 export async function socialMetadata(video: string) {
   const url = new URL(video)
   const provider = platform(url)
-  if (!provider || shortLink(url) || canonicalVideo(video) !== video) return empty
+  if (!provider || canonicalVideo(video) !== video) return empty
   const signal = AbortSignal.timeout(3500)
   if (provider !== 'x') return openGraph(video, signal)
-  const post = await xPost(video, signal)
-  if (post.thumbnail) return post
-  const graph = await openGraph(video, signal)
+  const [post, graph] = await Promise.all([xPost(video, signal), openGraph(video, signal)])
   return { ...post, title: post.title || graph.title, description: post.description || graph.description, thumbnail: graph.thumbnail }
 }
 
@@ -191,8 +260,9 @@ export async function metadata(video: string) {
   const youtube = url.hostname === 'www.youtube.com'
   if (canonicalVideo(video) !== video || (!youtube && url.hostname !== 'vimeo.com')) {
     if (['www.dailymotion.com', 'dailymotion.com', 'dai.ly'].includes(url.hostname) && !isMp4(url)) return dailymotionMetadata(video)
-    if (Object.hasOwn(pageImages, url.hostname) && !isMp4(url)) return openGraph(video, AbortSignal.timeout(3500))
-    return socialMetadata(video)
+    if (isMp4(url)) return empty
+    if (platform(url)) return socialMetadata(video)
+    return openGraph(video, AbortSignal.timeout(3500))
   }
   const endpoint = new URL(youtube ? 'https://www.youtube.com/oembed' : 'https://vimeo.com/api/oembed.json')
   endpoint.searchParams.set('url', video)

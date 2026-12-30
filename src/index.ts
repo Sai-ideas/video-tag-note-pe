@@ -1,5 +1,6 @@
 import { authorize, type AccessEnv } from './auth.ts'
 import { canonicalVideo } from './video.ts'
+import { previewImage } from './social-metadata.ts'
 import { captureOptions, saveCapture } from './capture.ts'
 import { updateWorkspace, workspaceState, WorkspaceError } from './workspace.ts'
 
@@ -64,6 +65,15 @@ async function handleRequest(
     }
   }
 
+  if (url.pathname === '/api/thumbnail') {
+    if (request.method !== 'GET') return json({ error: '不支援此方法。' }, 405, { Allow: 'GET' })
+    const id = Number(url.searchParams.get('id'))
+    if (!Number.isSafeInteger(id) || id <= 0) return json({ error: '找不到縮圖。' }, 404)
+    const item = await env.DB.prepare('SELECT thumbnail FROM library_items WHERE id=?').bind(id).first<{ thumbnail: string }>()
+    const image = item?.thumbnail && await previewImage(item.thumbnail)
+    return image || json({ error: '找不到縮圖。' }, 404)
+  }
+
   if (url.pathname === '/api/workspace/activity') {
     if (request.method !== 'GET') return json({ error: '不支援此方法。' }, 405, { Allow: 'GET' })
     const library = Number(url.searchParams.get('library'))
@@ -102,7 +112,7 @@ async function handleRequest(
     if (response.headers.get('Content-Type')?.includes('text/html')) {
       response.headers.set('Referrer-Policy', 'same-origin')
     }
-    response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com https://player.vimeo.com; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://i.ytimg.com https://i.vimeocdn.com https://*.fbcdn.net https://*.cdninstagram.com https://pbs.twimg.com https://*.hdslb.com https://*.bilivideo.com https://*.dmcdn.net https://*.dailymotion.com https://*.githubusercontent.com https://*.githubassets.com https://upload.wikimedia.org; media-src https://video.twimg.com https://upload.wikimedia.org; frame-src https://www.youtube.com https://player.vimeo.com https://www.facebook.com https://platform.twitter.com https://platform.x.com https://www.threads.com https://player.bilibili.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com https://player.vimeo.com; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://i.ytimg.com https://i.vimeocdn.com https://*.fbcdn.net https://*.cdninstagram.com https://pbs.twimg.com https://*.hdslb.com https://*.bilivideo.com https://*.dmcdn.net https://*.dailymotion.com https://*.githubusercontent.com https://*.githubassets.com https://upload.wikimedia.org; media-src https://video.twimg.com https://upload.wikimedia.org https://packaged-media.redd.it; frame-src https://www.youtube.com https://player.vimeo.com https://www.facebook.com https://platform.twitter.com https://platform.x.com https://www.threads.com https://player.bilibili.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     return response
   }
 

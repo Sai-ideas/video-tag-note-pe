@@ -1,4 +1,4 @@
-import { esc, label, videoInfo, formatDate, timestamp, originalAt } from './workspace-utils.js'
+import { esc, label, videoInfo, formatDate, timestamp, originalAt, supportsMarkers, thumbnailSrc } from './workspace-utils.js'
 
 function option(value, caption, selected = false) {
   return `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(caption)}</option>`
@@ -114,7 +114,7 @@ export function linkTo(params) { return page(params) }
 
 function card(db, item, query) {
   const source = videoInfo(item.video_url)
-  const cover = item.thumbnail || source.thumbnail
+  const cover = thumbnailSrc(item, source)
   const tags = tagsForItem(db, item)
   const markers = db.markers.filter((marker) => marker.item_id === item.id && !marker.archived)
   const count = markers.length
@@ -127,13 +127,15 @@ function card(db, item, query) {
     <a class="card-cover" href="${esc(link)}" aria-label="${esc(label(item))}">
       <span class="cover-fallback" aria-hidden="true">${source.webpage ? esc(source.provider.slice(0, 2).toUpperCase()) : '▶'}</span>
       ${cover ? `<img src="${esc(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+      ${source.provider === 'MP4' && !item.archived ? `<video data-cover="${esc(item.video_url)}" playsinline muted aria-hidden="true" hidden></video>` : ''}
       <span class="provider-tag">${item.archived ? '已封存' : source.provider}</span>
       ${item.duration_ms ? `<span class="duration-tag">${timestamp(item.duration_ms)}</span>` : ''}
     </a>
     <div class="card-body">
       <h2><a href="${esc(link)}">${esc(label(item))}</a></h2>
-      <p class="card-meta">${item.author ? `${esc(item.author)} · ` : ''}${source.webpage ? '網頁連結' : `${count} 筆標記`}</p>
-      ${source.webpage && item.description ? `<p class="card-summary">${esc(item.description)}</p>` : ''}
+      ${item.author || source.webpage || supportsMarkers(source) || count
+        ? `<p class="card-meta">${[item.author && esc(item.author), source.webpage ? '網頁連結' : (supportsMarkers(source) || count) && `${count} 筆標記`].filter(Boolean).join(' · ')}</p>` : ''}
+      ${!source.embeddable && item.description ? `<p class="card-summary">${esc(item.description)}</p>` : ''}
       ${tags.length ? `<div class="tag-list">${tags.map((tag) => `<span>${esc(tag.name)}</span>`).join('')}</div>` : ''}
       ${hints.length ? `<p class="card-meta">符合：${hints.join('、')}</p>` : ''}
       <div class="card-actions">
@@ -175,32 +177,29 @@ export function detailInfo(db, item) {
 
 export function detailControls(db, route, item, prefs) {
   const source = videoInfo(item.video_url)
-  const seekable = source.embeddable || source.startsAt
+  const seekable = supportsMarkers(source)
   const markers = db.markers.filter((marker) => marker.item_id === item.id && !marker.archived)
   const playlist = db.playlists.find((list) => list.id === route.list)
-  if (source.webpage && !playlist && !markers.length) {
-    return item.archived ? '' : `<section class="panel inline-actions" aria-label="連結操作">
-      ${action('refresh-video', '更新連結預覽', item.id)}
-      ${action('copy-video', '複製到資料庫', item.id)}
-      ${action('favorite', item.favorite ? '★ 已收藏' : '☆ 最愛', item.id, item.favorite ? 'selected' : '')}
-      ${action('archive-video', '封存', item.id)}
-    </section>`
-  }
   return `
+    ${!item.archived ? `<section class="panel inline-actions" aria-label="收錄操作">
+      ${!source.webpage ? action('add-to-list', '加入播放清單', item.id) : ''}
+      ${action('copy-video', '複製到資料庫', item.id)}
+      ${action('refresh-video', source.webpage ? '更新連結預覽' : '更新影片資訊', item.id)}
+      ${action('favorite', item.favorite ? '★ 已收藏' : '☆ 最愛', item.id, item.favorite ? 'selected' : '')}
+      ${!source.webpage ? action('like', item.reaction === 1 ? '✓ 按讚' : '按讚', item.id, item.reaction === 1 ? 'selected' : '') : ''}
+      ${!source.webpage ? action('dislike', item.reaction === -1 ? '✓ 倒讚' : '倒讚', item.id, item.reaction === -1 ? 'selected' : '') : ''}
+      ${source.webpage ? action('archive-video', '封存', item.id) : ''}
+    </section>` : ''}
     ${playlist ? `<section class="panel queue"><h2>${esc(playlist.name)}</h2>
       <div class="inline-actions">${action('next-entry', '下一個')}${action('settings', prefs.autoplay ? '自動播放已開啟' : '播放偏好')}</div>
       ${queueRows(db, playlist, route.entry)}</section>` : ''}
-    <section class="panel">
+    ${seekable ? `<section class="panel">
       <div class="section-header"><h2>時間標記</h2>${item.archived ? '' : action('edit-marker', '新增標記', '', 'primary')}</div>
-      ${!item.archived ? `<div class="inline-actions detail-actions">${action('add-to-list', '加入播放清單', item.id)}${action('copy-video', '複製到資料庫', item.id)}${action('refresh-video', '更新影片資訊', item.id)}
-        ${action('favorite', item.favorite ? '★ 已收藏' : '☆ 最愛', item.id, item.favorite ? 'selected' : '')}
-        ${action('like', item.reaction === 1 ? '✓ 按讚' : '按讚', item.id)}
-        ${action('dislike', item.reaction === -1 ? '✓ 倒讚' : '倒讚', item.id)}</div>` : ''}
       ${markers.length ? `<ol class="timeline">${markers.map((marker) => {
         const markerTags = db.tags.filter((tag) => !tag.archived && db.markerTags.some((entry) => entry.marker_id === marker.id && entry.tag_id === tag.id))
         const range = `${timestamp(marker.time_ms)}${marker.out_ms == null ? '' : ` – ${timestamp(marker.out_ms)}`}`
         return `<li>
-          <div class="marker-time">${!seekable ? `<strong>${esc(range)}</strong>` : item.archived
+          <div class="marker-time">${item.archived
             ? `<a href="${esc(originalAt(item, marker.time_ms))}" target="_blank" rel="noopener noreferrer">${esc(range)}</a>`
             : action('seek-marker', range, marker.id, 'time-button')}</div>
           ${marker.note ? `<p>${esc(marker.note)}</p>` : ''}
@@ -214,7 +213,7 @@ export function detailControls(db, route, item, prefs) {
           </div>`}
         </li>`
       }).join('')}</ol>` : '<p class="muted">這部影片還沒有時間標記。</p>'}
-    </section>
+    </section>` : ''}
   `
 }
 
@@ -285,7 +284,10 @@ export const formField = (name, caption, value = '', options = {}) => {
   const control = options.rows
     ? `<textarea id="${id}" name="${name}" rows="${options.rows}" maxlength="${options.limit || 2000}">${esc(value)}</textarea>`
     : `<input id="${id}" name="${name}" value="${esc(value)}" maxlength="${options.limit || 200}"${options.required ? ' required' : ''}>`
-  return `<label for="${id}">${caption}</label>${control}`
+  const label = `<label for="${id}">${caption}</label>`
+  return options.action
+    ? `${label}<div class="field-with-action">${control}${options.action}</div>`
+    : label + control
 }
 
 export const chooser = (name, caption, choices, selected = [], multiple = false) => `
