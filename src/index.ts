@@ -7,6 +7,7 @@ import { updateWorkspace, workspaceState, WorkspaceError } from './workspace.ts'
 interface Env extends AccessEnv {
   ASSETS: Fetcher
   DB: D1Database
+  BROWSER?: BrowserRun
   EXTENSION_ORIGIN?: string
 }
 
@@ -95,7 +96,7 @@ async function handleRequest(
     const input = await readObject(request)
     if (!input) return json({ error: '請求格式不正確。' }, 400)
     try {
-      return json(await updateWorkspace(env.DB, input))
+      return json(await updateWorkspace(env.DB, input, env.BROWSER))
     } catch (error) {
       if (error instanceof WorkspaceError) return json({ error: error.message }, error.status)
       console.error('Workspace operation failed', input.action, error)

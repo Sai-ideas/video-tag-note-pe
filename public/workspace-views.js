@@ -185,6 +185,7 @@ export function detailControls(db, route, item, prefs) {
       ${!source.webpage ? action('add-to-list', '加入播放清單', item.id) : ''}
       ${action('copy-video', '複製到資料庫', item.id)}
       ${action('refresh-video', source.webpage ? '更新連結預覽' : '更新影片資訊', item.id)}
+      ${/^https:\/\/x\.com\/i\/web\/status\/\d+$/.test(item.video_url) ? action('refresh-x-thumbnail', '更新縮圖', item.id) : ''}
       ${action('favorite', item.favorite ? '★ 已收藏' : '☆ 最愛', item.id, item.favorite ? 'selected' : '')}
       ${!source.webpage ? action('like', item.reaction === 1 ? '✓ 按讚' : '按讚', item.id, item.reaction === 1 ? 'selected' : '') : ''}
       ${!source.webpage ? action('dislike', item.reaction === -1 ? '✓ 倒讚' : '倒讚', item.id, item.reaction === -1 ? 'selected' : '') : ''}

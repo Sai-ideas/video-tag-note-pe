@@ -230,7 +230,7 @@ test('social short links resolve and import public text and thumbnails without f
     assert.equal(new Headers(options?.headers).has('Cookie'), false)
     assert.equal(new Headers(options?.headers).has('Authorization'), false)
     if (url.hostname === 'www.youtube.com') return new Response(null, { status: 404 })
-    if (url.hostname === 'pbs.twimg.com' && url.pathname === '/media/selected.png') {
+    if (url.hostname === 'pbs.twimg.com' && ['/media/selected.png', '/amplify_video_thumb/browser.png'].includes(url.pathname)) {
       return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })
     }
     if (url.hostname === 'video.twimg.com' || url.hostname === 'packaged-media.redd.it') {
@@ -284,11 +284,11 @@ test('social short links resolve and import public text and thumbnails without f
     return new Response('<head><meta property="og:title" content="Fixture"><meta content="Public &amp; metadata" property="og:description">' +
       '<meta property="og:image" content="' + thumb + '"></head>', { headers: { 'Content-Type': 'text/html' } })
   })
-  async function change(payload, expectedStatus = 200) {
+  async function change(payload, expectedStatus = 200, bindings = env) {
     const response = await worker.fetch(request('/api/workspace', jwt, {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-    }), env)
+    }), bindings)
     assert.equal(response.status, expectedStatus, await response.clone().text())
     return response.json()
   }
@@ -335,6 +335,23 @@ test('social short links resolve and import public text and thumbnails without f
     .bind(String(xId)).first<number>('id')
   await change({action:'restore-history', id:coverRevision})
   assert.equal(await readCover(), selectedCover)
+  const refreshX = { action: 'refresh-x-thumbnail', id: xId }
+  const noPoster = { ...env, BROWSER: { quickAction: async () => Response.json({success:true,result:''}) } }
+  await change(refreshX, 404, noPoster)
+  assert.equal(await readCover(), selectedCover)
+  const publicPoster = 'https://pbs.twimg.com/amplify_video_thumb/browser.png'
+  const browser = { quickAction: async (action, options) => {
+    assert.equal(action, 'content')
+    assert.equal(options.url, 'https://platform.twitter.com/embed/Tweet.html?id=345678&dnt=true')
+    assert.ok(options.rejectResourceTypes.includes('media'))
+    assert.ok(!options.allowRequestPattern.some((pattern) => new RegExp(pattern).test('https://video.twimg.com/clip.mp4')))
+    const html = '<img src="https://internal.example.test/private.jpg">' +
+      '<video poster="' + publicPoster + '"></video>'
+    return Response.json({success:true,result:html})
+  } }
+  await change({ ...refreshX, url: 'https://other.example.test/' }, 200, { ...env, BROWSER: browser })
+  assert.equal(await readCover(), publicPoster)
+  assert.equal(calls.some((url) => url.includes('internal.example.test')), false)
   const mp4 = 'https://video.twimg.com/test.mp4?keep=1'
   const source = 'https://www.dailymotion.com/video/xfixture'
   await change({ action: 'add-video', library: 1, url: mp4 }, 400)

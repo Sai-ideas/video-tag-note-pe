@@ -1,6 +1,7 @@
 import { canonicalVideo, isMp4, mp4Hosts, publicLink, videoKey } from './video.ts'
 import { acceptsPermalink, availableMp4, metadata, previewImage, resolveVideo, socialThumbnail } from './social-metadata.ts'
 import { recordRevision, restoreRevision } from './history.ts'
+import { xEmbedCover } from './x-cover.ts'
 import {
   activeLibrary, checkFolder, copyVideo, flag, idOf, idsOf, now, optionalId, requireRow, requiredText,
   savePreferences, text, timeOf, WorkspaceError, type Payload, type Row, type SqlValue,
@@ -27,7 +28,7 @@ export async function workspaceState(db: D1Database) {
   return Object.fromEntries(keys.map((key, index) => [key, rows[index].results]))
 }
 
-export async function updateWorkspace(db: D1Database, input: Payload) {
+export async function updateWorkspace(db: D1Database, input: Payload, browser?: BrowserRun) {
   const query = (sql: string, ...args: SqlValue[]) => db.prepare(sql).bind(...args)
   const run = (sql: string, ...args: SqlValue[]) => query(sql, ...args).run()
   const inActiveLibrary = async (record: Row | null) => {
@@ -138,6 +139,24 @@ export async function updateWorkspace(db: D1Database, input: Payload) {
         const id = idOf(input.id)
         const saved = await item(id)
         if (!saved.archived) await run('UPDATE library_items SET duration_ms=? WHERE id=? AND duration_ms IS NULL', timeOf(input.duration), id)
+        return { id }
+      }
+      case 'refresh-x-thumbnail': {
+        const id = idOf(input.id)
+        const saved = await item(id)
+        if (saved.archived) throw new WorkspaceError('請先還原影片。')
+        const video = String(saved.video_url)
+        const thumbnail = await xEmbedCover(browser, video)
+        const current = await item(id)
+        if (current.archived || current.video_url !== video || current.thumbnail !== saved.thumbnail) {
+          throw new WorkspaceError('收錄項目已更新，請重新整理後再試。', 409)
+        }
+        if (thumbnail !== saved.thumbnail) {
+          await recordRevision(db, Number(saved.library_id), 'video', id, '更新 X 縮圖', [
+            query(`UPDATE library_items SET thumbnail=?,updated_at=${now} WHERE id=? AND archived=0 AND video_url=? AND thumbnail=?`,
+              thumbnail, id, video, saved.thumbnail),
+          ])
+        }
         return { id }
       }
       case 'refresh-video': {

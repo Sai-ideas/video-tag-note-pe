@@ -541,6 +541,11 @@ async function handleAction(action, id) {
         (data) => update({ action: 'refresh-video', id: route.item, url: data.get('url') }))
       return
     }
+    case 'refresh-x-thumbnail':
+      notice('正在讀取 X 縮圖…')
+      await update({ action, id: numeric })
+      notice('已更新 X 縮圖。')
+      return
     case 'refresh-video': {
       const result = await update({ action, id: numeric })
       notice(result.available ? '已更新可取得的影片資訊。' : '平台目前未提供可更新的公開資訊。')
