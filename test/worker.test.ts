@@ -230,10 +230,16 @@ test('social short links resolve and import public text and thumbnails without f
     assert.equal(new Headers(options?.headers).has('Cookie'), false)
     assert.equal(new Headers(options?.headers).has('Authorization'), false)
     if (url.hostname === 'www.youtube.com') return new Response(null, { status: 404 })
+    if (url.hostname === 'pbs.twimg.com' && url.pathname === '/media/selected.png') {
+      return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })
+    }
     if (url.hostname === 'video.twimg.com' || url.hostname === 'packaged-media.redd.it') {
       assert.equal(options?.method, 'HEAD')
       assert.equal(options?.redirect, 'manual')
       return new Response(null, { headers: { 'Content-Type': url.pathname === '/test.mp4' ? 'video/mp4' : 'text/html' } })
+    }
+    if (['example.test', 'www.facebook.com'].includes(url.hostname)) {
+      assert.match(new Headers(options?.headers).get('User-Agent') || '', /^VideoTagNote-PE\//)
     }
     if (url.hostname === 'example.test') {
       if (url.pathname === '/article') return new Response(null, { status: 302, headers: { Location: '/story' } })
@@ -314,6 +320,21 @@ test('social short links resolve and import public text and thumbnails without f
     assert.equal(state.markers.find((entry) => entry.id === marker).out_ms, 12000)
   }
   assert.equal(calls.some((url) => url.includes('outside.example.test')), false)
+  const xId = await proxy.env.DB.prepare('SELECT id FROM library_items WHERE video_url=?')
+    .bind('https://x.com/i/web/status/345678').first<number>('id')
+  const selectedCover = 'https://pbs.twimg.com/media/selected.png'
+  await change({action:'edit-video', id:xId, thumbnail:'https://example.test/cover.png'}, 400)
+  await change({action:'edit-video', id:xId, thumbnail:'https://pbs.twimg.com/media/missing.png'}, 400)
+  await change({action:'edit-video', id:xId, thumbnail:selectedCover})
+  await change({action:'refresh-video', id:xId})
+  const readCover = () => proxy.env.DB.prepare('SELECT thumbnail FROM library_items WHERE id=?').bind(xId).first<string>('thumbnail')
+  assert.equal(await readCover(), selectedCover)
+  await change({action:'edit-video', id:xId, thumbnail:''})
+  assert.equal(await readCover(), '')
+  const coverRevision = await proxy.env.DB.prepare("SELECT id FROM activity WHERE entity_kind='video' AND entity_id=? ORDER BY id DESC LIMIT 1")
+    .bind(String(xId)).first<number>('id')
+  await change({action:'restore-history', id:coverRevision})
+  assert.equal(await readCover(), selectedCover)
   const mp4 = 'https://video.twimg.com/test.mp4?keep=1'
   const source = 'https://www.dailymotion.com/video/xfixture'
   await change({ action: 'add-video', library: 1, url: mp4 }, 400)
@@ -371,11 +392,16 @@ test('social short links resolve and import public text and thumbnails without f
   assert.equal(calls.length, count)
   const unavailable = await change({ action: 'add-video', library: 1, url: 'https://www.youtube.com/watch?v=Unavailable' })
   assert.ok(unavailable.id)
-  const legacy = await proxy.env.DB.prepare("INSERT INTO library_items(library_id,video_url,description) VALUES(1,?,?) RETURNING id")
+  const legacy = await proxy.env.DB.prepare(`INSERT INTO library_items(library_id,video_url,description,title,platform_title)
+    VALUES(1,?,?,'更新你的瀏覽器','更新你的瀏覽器') RETURNING id`)
     .bind('https://www.facebook.com/share/r/abc123/', 'My own description').first()
   await change({ action: 'refresh-video', id: legacy.id })
-  const refreshed = await proxy.env.DB.prepare("SELECT description,thumbnail FROM library_items WHERE id=?").bind(legacy.id).first()
+  const refreshed = await proxy.env.DB.prepare("SELECT description,thumbnail,title FROM library_items WHERE id=?").bind(legacy.id).first()
+  assert.equal(refreshed.title, 'Fixture')
   assert.equal(refreshed.description, 'My own description')
+  await change({action:'edit-video', id:legacy.id, title:'My title'})
+  await change({action:'refresh-video', id:legacy.id})
+  assert.equal((await proxy.env.DB.prepare("SELECT title FROM library_items WHERE id=?").bind(legacy.id).first()).title, 'My title')
   assert.equal(refreshed.thumbnail, 'https://test.fbcdn.net/fixture.jpg')
   const unresolved = await change({ action: 'add-video', library: 1, url: 'https://www.threads.com/share/fixtureUnavailable' })
   const permalink = 'https://www.threads.com/@example/post/AnotherFixture'

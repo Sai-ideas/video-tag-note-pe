@@ -20,18 +20,24 @@ export function acceptsPermalink(original: string, value: string) {
   return !!platform(source) && platform(source) === platform(target) && shortLink(source) && !shortLink(target)
 }
 
-async function publicPage(url: string, signal: AbortSignal) {
-  return fetch(url, { redirect: 'manual', signal, headers: { Accept: 'text/html' } })
+function previewRequest(url: string, accept: string, signal: AbortSignal) {
+  return fetch(url, {
+    redirect: 'manual', signal, headers: {
+      Accept: accept,
+      'User-Agent': 'VideoTagNote-PE/0.1 (+https://github.com/Sai-ideas/video-tag-note-pe)',
+    },
+  })
 }
 
 async function fetchPublicPreview(url: URL, accept: string, signal: AbortSignal, provider = '') {
   for (let hop = 0; hop <= 3; hop++) {
-    const response = await fetch(url.href, { redirect: 'manual', signal, headers: { Accept: accept } })
+    const response = await previewRequest(url.href, accept, signal)
     if (response.status < 300 || response.status >= 400) return { response, url }
     await response.body?.cancel()
     const location = response.headers.get('Location')
     const target = location && publicLink(new URL(location, url).href, 4000)
     if (!target || (provider && platform(target) !== provider)) break
+    if (provider === 'facebook' && /^\/(?:unsupportedbrowser|login(?:\.php)?)(?:\/|$)/i.test(target.pathname)) break
     url = target
   }
   return null
@@ -91,7 +97,7 @@ export async function resolveVideo(video: string) {
   const signal = AbortSignal.timeout(3500)
   for (let hop = 0; hop < 3; hop++) {
     try {
-      const response = await publicPage(url.href, signal)
+      const response = await previewRequest(url.href, 'text/html', signal)
       await response.body?.cancel()
       const location = response.headers.get('Location')
       if (response.status < 300 || response.status >= 400 || !location) break
@@ -198,7 +204,7 @@ async function openGraph(video: string, signal: AbortSignal) {
     const thumbnail = images.map((image) => socialThumbnail(image, result.url.href)).find(Boolean) || ''
     return {
       ...empty,
-      title: /^(facebook|threads|x|twitter|log in|login)$/i.test(title) ? '' : title.slice(0, 200),
+      title: /^(facebook|threads|x|twitter|log in|login|unsupported browser|update your browser|更新你的瀏覽器)$/i.test(title) ? '' : title.slice(0, 200),
       description: first('og:description', 'twitter:description', 'description').slice(0, 4000),
       thumbnail,
     }

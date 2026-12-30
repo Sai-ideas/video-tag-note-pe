@@ -339,13 +339,16 @@ async function openMarker(id) {
 }
 
 function editVideo(item) {
+  const xPost = /^https:\/\/x\.com\/i\/web\/status\/\d+$/.test(item.video_url)
   const tags = db.tags.filter((tag) => !tag.archived && tag.library_id === item.library_id).map((tag) => [tag.id, tag.name])
   const folders = folderList(db, item.library_id).map((folder) => [folder.id, '　'.repeat(folder.depth) + folder.name])
   showEditor('編輯影片', formField('title', '標題', item.title, { limit: 200 }) +
     formField('description', '說明', item.description, { rows: 4, limit: 4000 }) +
+    (xPost ? formField('thumbnail', 'X 封面圖片網址（選填）', item.thumbnail, { limit: 4000 }) : '') +
     (folders.length ? chooser('folders', '資料夾', folders, db.itemFolders.filter((link) => link.item_id === item.id).map((link) => link.folder_id), true) : '') +
     (tags.length ? chooser('tags', '分類標籤', tags, db.itemTags.filter((link) => link.item_id === item.id).map((link) => link.tag_id), true) : ''),
   (data) => update({ action: 'edit-video', id: item.id, title: data.get('title'), description: data.get('description'),
+    ...(xPost && data.get('thumbnail') !== item.thumbnail ? { thumbnail: data.get('thumbnail') } : {}),
     tags: ids(data, 'tags'), folders: ids(data, 'folders') }))
 }
 

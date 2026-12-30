@@ -10,7 +10,7 @@ export function socialPreview(value, start = null) {
   if (url.hostname === 'www.facebook.com') {
     const video = url.pathname === '/watch/' && /^\d+$/.test(url.searchParams.get('v') || '')
     const reel = /^\/reel\/\d+\/$/.test(url.pathname)
-    const post = /^\/[a-zA-Z0-9_.]+\/(?:posts|permalink)\/[a-zA-Z0-9]+\/$/.test(url.pathname)
+    const post = /^\/(?:[a-zA-Z0-9_.]+|groups\/[a-zA-Z0-9_.-]+)\/(?:posts|permalink)\/[a-zA-Z0-9]{1,120}\/$/.test(url.pathname)
     if (!video && !reel && !post) return null
     const embed = new URL(post ? '/plugins/post.php' : '/plugins/video.php', url.origin)
     const permalink = video ? 'https://www.facebook.com/video.php?v=' + url.searchParams.get('v') : url.href
