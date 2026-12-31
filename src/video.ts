@@ -27,7 +27,7 @@ export function canonicalVideo(value: string): string | null {
     if (url.hostname === 'b23.tv' && /^\/[a-zA-Z0-9]{1,40}\/?$/.test(url.pathname)) {
       return 'https://b23.tv' + url.pathname.replace(/\/$/, '')
     }
-    return canonicalSocialVideo(url)
+    return redditLink(url)?.canonical ?? canonicalSocialVideo(url)
   } catch {
     return null
   }
@@ -60,6 +60,17 @@ function canonicalSocialVideo(url: URL): string | null {
   if (share) return `https://www.facebook.com/share/${share[1]}/${share[2]}/`
   const post = path.match(/^\/(?:[a-zA-Z0-9_.]+|groups\/[a-zA-Z0-9_.-]+)\/(posts|permalink)\/([a-zA-Z0-9]{1,120})$/)
   return post ? `https://www.facebook.com${path}/` : null
+}
+
+export function redditLink(url: URL) {
+  if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+    !['reddit.com', 'www.reddit.com', 'old.reddit.com', 'sh.reddit.com'].includes(url.hostname)) return null
+  const post = url.pathname.match(/^\/r\/([a-z0-9_]{2,21})\/comments\/([a-z0-9]+)(?:\/[a-z0-9_%~-]+)?\/?$/i)
+  if (post) {
+    return { kind: 'post', canonical: 'https://www.reddit.com/r/' + post[1].toLowerCase() + '/comments/' + post[2].toLowerCase() + '/' }
+  }
+  const share = url.pathname.match(/^\/r\/([a-z0-9_]{2,21})\/s\/([a-zA-Z0-9]{1,80})\/?$/)
+  return share ? { kind: 'share', canonical: 'https://www.reddit.com/r/' + share[1].toLowerCase() + '/s/' + share[2] } : null
 }
 
 export function publicLink(value: string, maxLength = 1000) {

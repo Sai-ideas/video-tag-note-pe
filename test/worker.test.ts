@@ -230,6 +230,26 @@ test('social short links resolve and import public text and thumbnails without f
     assert.equal(new Headers(options?.headers).has('Cookie'), false)
     assert.equal(new Headers(options?.headers).has('Authorization'), false)
     if (url.hostname === 'www.youtube.com') return new Response(null, { status: 404 })
+    if (url.hostname === 'i.redd.it') {
+      return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })
+    }
+    if (url.hostname === 'www.reddit.com') {
+      if (url.pathname === '/r/comfyui/s/fixtureShare') return new Response(null, {
+        status: 301, headers: { Location: '/r/comfyui/comments/a1b2/example_title/?utm_source=share' },
+      })
+      if (url.pathname === '/r/comfyui/s/foreign') return new Response(null, {
+        status: 301, headers: { Location: 'https://outside.example.test/reddit' },
+      })
+      if (url.pathname === '/oembed') {
+        const post = url.searchParams.get('url')
+        assert.ok(['https://www.reddit.com/r/comfyui/comments/a1b2/', 'https://www.reddit.com/r/comfyui/comments/c3d4/'].includes(post))
+        return Response.json({
+          title: 'Reddit post title', author_name: 'Fixture author', html: '<script>external widget</script>',
+          ...(post.endsWith('/c3d4/') ? { thumbnail_url: 'https://i.redd.it/automatic.png' } : {}),
+        })
+      }
+      return new Response('<head><title>Reddit</title></head>', { headers: { 'Content-Type': 'text/html' } })
+    }
     if (url.hostname === 'pbs.twimg.com' && ['/media/selected.png', '/amplify_video_thumb/browser.png'].includes(url.pathname)) {
       return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })
     }
@@ -399,6 +419,24 @@ test('social short links resolve and import public text and thumbnails without f
     { video_url: reddit, source_url: 'https://example.test/article', thumbnail: 'https://example.test/cover.png' })
   assert.ok(calls.includes(reddit))
   await change({ action: 'add-video', library: 1, url: 'https://packaged-media.redd.it/expired.mp4', mp4_ready: true }, 400)
+  const shareUrl = 'https://www.reddit.com/r/comfyui/s/fixtureShare'
+  const postUrl = 'https://www.reddit.com/r/comfyui/comments/a1b2/'
+  const redditPost = await change({ action: 'add-video', library: 1, url: shareUrl })
+  const repeatedPost = await change({ action: 'add-video', library: 1, url: postUrl + 'another_slug/?utm_source=share' })
+  assert.equal(repeatedPost.id, redditPost.id)
+  const readReddit = (id) => proxy.env.DB.prepare('SELECT video_url,title,author,thumbnail FROM library_items WHERE id=?').bind(id).first()
+  assert.deepEqual(await readReddit(redditPost.id), {
+    video_url: postUrl, title: 'Reddit post title', author: 'Fixture author', thumbnail: '',
+  })
+  await change({ action: 'edit-video', id: redditPost.id, thumbnail: 'https://example.test/cover.png' }, 400)
+  await change({ action: 'edit-video', id: redditPost.id, thumbnail: 'https://i.redd.it/selected.png' })
+  await change({ action: 'refresh-video', id: redditPost.id })
+  assert.equal((await readReddit(redditPost.id)).thumbnail, 'https://i.redd.it/selected.png')
+  const automatic = await change({ action: 'add-video', library: 1, url: 'https://www.reddit.com/r/comfyui/comments/c3d4/' })
+  assert.equal((await readReddit(automatic.id)).thumbnail, 'https://i.redd.it/automatic.png')
+  const blocked = await change({ action: 'add-video', library: 1, url: 'https://www.reddit.com/r/comfyui/s/foreign' })
+  assert.equal((await readReddit(blocked.id)).video_url, 'https://www.reddit.com/r/comfyui/s/foreign')
+  assert.equal(calls.some((url) => url.includes('outside.example.test')), false)
   const firstShowcase = await change({ action: 'add-video', library: 1, url: 'https://vimeo.com/showcase/first' })
   const secondShowcase = await change({ action: 'add-video', library: 1, url: 'https://vimeo.com/showcase/second' })
   assert.notEqual(firstShowcase.id, secondShowcase.id)

@@ -1,4 +1,4 @@
-import { canonicalVideo, isMp4, mp4Hosts, publicLink, videoKey } from './video.ts'
+import { canonicalVideo, isMp4, mp4Hosts, publicLink, redditLink, videoKey } from './video.ts'
 import { acceptsPermalink, availableMp4, metadata, previewImage, resolveVideo, socialThumbnail } from './social-metadata.ts'
 import { recordRevision, restoreRevision } from './history.ts'
 import { xEmbedCover } from './x-cover.ts'
@@ -185,7 +185,8 @@ export async function updateWorkspace(db: D1Database, input: Payload, browser?: 
           description=COALESCE(NULLIF(description,''),?) WHERE id=? AND video_url=? AND archived=0
           AND (?=0 OR NOT ${conflict}) RETURNING video_url`,
           videoKey(video), video, data.title, data.title, data.author,
-          Number(new URL(video).hostname === 'x.com'), data.thumbnail, data.description, id, original,
+          Number(new URL(video).hostname === 'x.com' || redditLink(new URL(video))?.kind === 'post'),
+          data.thumbnail, data.description, id, original,
           Number(input.url !== undefined), videoKey(video))
         const updated = result.results[0]
         if (input.url !== undefined && !updated) {
@@ -205,10 +206,14 @@ export async function updateWorkspace(db: D1Database, input: Payload, browser?: 
         let thumbnail = null
         if (input.thumbnail !== undefined) {
           const video = String(saved.video_url)
-          if (!/^https:\/\/x\.com\/i\/web\/status\/\d+$/.test(video)) throw new WorkspaceError('這個來源不支援指定 X 封面。')
+          const x = /^https:\/\/x\.com\/i\/web\/status\/\d+$/.test(video)
+          const reddit = redditLink(new URL(video))?.kind === 'post'
+          if (!x && !reddit) throw new WorkspaceError('這個來源不支援指定封面。')
           const value = text(input.thumbnail, 4000)
           thumbnail = value ? socialThumbnail(value, video) : ''
-          if (value && !thumbnail) throw new WorkspaceError('請貼上 pbs.twimg.com 的公開 HTTPS 圖片網址。')
+          if (value && !thumbnail) throw new WorkspaceError(x
+            ? '請貼上 pbs.twimg.com 的公開 HTTPS 圖片網址。'
+            : '請貼上 Reddit 提供的公開 HTTPS 圖片網址。')
           if (thumbnail && thumbnail !== saved.thumbnail) {
             const image = await previewImage(thumbnail)
             if (!image) throw new WorkspaceError('無法載入這個封面，請確認圖片網址仍可使用。')
