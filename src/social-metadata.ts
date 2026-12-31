@@ -1,4 +1,4 @@
-import { canonicalVideo, isMp4, mp4Hosts, publicLink } from './video.ts'
+import { canonicalVideo, isMp4, mp4Hosts, publicLink, redditLink } from './video.ts'
 
 const empty = { invalid: false, title: '', author: '', description: '', thumbnail: '' }
 
@@ -7,11 +7,12 @@ function platform(url: URL) {
   if (['www.threads.com', 'threads.com', 'www.threads.net', 'threads.net'].includes(url.hostname)) return 'threads'
   if (['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.x.com', 'mobile.twitter.com'].includes(url.hostname)) return 'x'
   if (url.hostname === 'www.bilibili.com' || url.hostname === 'b23.tv') return 'bilibili'
+  if (redditLink(url)) return 'reddit'
   return ''
 }
 
 function shortLink(url: URL) {
-  return ['fb.watch', 'b23.tv'].includes(url.hostname) || url.pathname.startsWith('/share/')
+  return ['fb.watch', 'b23.tv'].includes(url.hostname) || url.pathname.startsWith('/share/') || redditLink(url)?.kind === 'share'
 }
 
 export function acceptsPermalink(original: string, value: string) {
@@ -92,6 +93,9 @@ export async function resolveVideo(video: string) {
   const canonical = canonicalVideo(video)
   if (canonical && new URL(canonical).hostname === 'www.bilibili.com') return canonical
   let url = new URL(video)
+  const reddit = redditLink(url)
+  if (reddit?.kind === 'post') return reddit.canonical
+  if (reddit) url = new URL(reddit.canonical)
   const source = platform(url)
   if (!source || !shortLink(url)) return video
   const signal = AbortSignal.timeout(3500)
@@ -151,6 +155,9 @@ export function socialThumbnail(value: string, video: string) {
     const allowed = meta && (url.hostname.endsWith('.fbcdn.net') || url.hostname.endsWith('.cdninstagram.com'))
     const pageCover = (pageImages[page.hostname] || []).some((host) =>
       host.startsWith('.') ? url.hostname.endsWith(host) : url.hostname === host)
+    if (provider === 'reddit') {
+      return ['preview.redd.it', 'i.redd.it', 'external-preview.redd.it'].includes(url.hostname) ? url.href : ''
+    }
     if (!provider && !Object.hasOwn(pageImages, page.hostname)) return url.href
     return allowed || pageCover || (provider === 'x' && url.hostname === 'pbs.twimg.com') ? url.href : ''
   } catch { return '' }
@@ -204,7 +211,7 @@ async function openGraph(video: string, signal: AbortSignal) {
     const thumbnail = images.map((image) => socialThumbnail(image, result.url.href)).find(Boolean) || ''
     return {
       ...empty,
-      title: /^(facebook|threads|x|twitter|log in|login|unsupported browser|update your browser|更新你的瀏覽器)$/i.test(title) ? '' : title.slice(0, 200),
+      title: /^(facebook|threads|x|twitter|reddit|log in|login|unsupported browser|update your browser|更新你的瀏覽器)$/i.test(title) ? '' : title.slice(0, 200),
       description: first('og:description', 'twitter:description', 'description').slice(0, 4000),
       thumbnail,
     }
@@ -228,11 +235,41 @@ async function xPost(video: string, signal: AbortSignal) {
   } catch { return empty }
 }
 
+async function redditPost(video: string, signal: AbortSignal) {
+  const endpoint = new URL('https://www.reddit.com/oembed')
+  endpoint.searchParams.set('url', video)
+  try {
+    const response = await previewRequest(endpoint.href, 'application/json', signal)
+    if (!response.ok || !response.headers.get('Content-Type')?.includes('application/json')) {
+      await response.body?.cancel()
+      return empty
+    }
+    const data = await response.json<{ title?: unknown; author_name?: unknown; description?: unknown; thumbnail_url?: unknown }>()
+    return {
+      ...empty,
+      title: typeof data.title === 'string' ? data.title.trim().slice(0, 200) : '',
+      author: typeof data.author_name === 'string' ? data.author_name.trim().slice(0, 200) : '',
+      description: typeof data.description === 'string' ? data.description.trim().slice(0, 4000) : '',
+      thumbnail: typeof data.thumbnail_url === 'string' ? socialThumbnail(data.thumbnail_url, video) : '',
+    }
+  } catch { return empty }
+}
+
 export async function socialMetadata(video: string) {
   const url = new URL(video)
   const provider = platform(url)
   if (!provider || canonicalVideo(video) !== video) return empty
   const signal = AbortSignal.timeout(3500)
+  if (provider === 'reddit') {
+    if (redditLink(url)?.kind !== 'post') return empty
+    const [post, graph] = await Promise.all([redditPost(video, signal), openGraph(video, signal)])
+    return {
+      ...post,
+      title: post.title || graph.title,
+      description: post.description || graph.description,
+      thumbnail: post.thumbnail || graph.thumbnail,
+    }
+  }
   if (provider !== 'x') return openGraph(video, signal)
   const [post, graph] = await Promise.all([xPost(video, signal), openGraph(video, signal)])
   return { ...post, title: post.title || graph.title, description: post.description || graph.description, thumbnail: graph.thumbnail }

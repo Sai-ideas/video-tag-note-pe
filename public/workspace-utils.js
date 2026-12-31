@@ -19,6 +19,13 @@ export function videoInfo(value) {
   }
   const bili = bilibiliId(url)
   if (bili) return { provider: 'Bilibili', id: bili, startsAt: true, thumbnail: '' }
+  if (['reddit.com', 'www.reddit.com', 'old.reddit.com', 'sh.reddit.com'].includes(url.hostname)) {
+    const match = url.pathname.match(/^\/r\/([a-z0-9_]{2,21})\/(comments|s)\/([a-z0-9]+)(?:\/[a-z0-9_%~-]+)?\/?$/i)
+    if (match) {
+      return { provider: 'Reddit', subreddit: match[1], id: match[3], webpage: true,
+        redditPost: match[2].toLowerCase() === 'comments', thumbnail: '' }
+    }
+  }
   const networks = { 'www.facebook.com': 'Facebook', 'fb.watch': 'Facebook', 'x.com': 'X', 'www.threads.com': 'Threads' }
   if (!Object.hasOwn(networks, url.hostname)) {
     const provider = ['www.dailymotion.com', 'dailymotion.com', 'dai.ly'].includes(url.hostname) ? 'Dailymotion' : url.hostname
